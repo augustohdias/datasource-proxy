@@ -20,10 +20,17 @@ A LLM nunca vê host, usuário ou senha: ela pede por **ambiente** e **fonte**, 
 
 ## Instalação
 
+Linux (systemd) e macOS (launchd), com os mesmos comandos:
+
 ```sh
 make test install
-systemctl --user enable --now datasource-proxy
+make start
 ```
+
+- **Linux:** o serviço é `datasource-proxy` no systemd do usuário. Veja os logs com `journalctl --user -u datasource-proxy`.
+- **macOS:** o agente é `com.datasource-proxy` no launchd. Os logs ficam em `~/Library/Logs/datasource-proxy.log`. Na primeira vez, o macOS pergunta se o `dsp` pode acessar o Keychain: escolha "Sempre permitir". Depois de recompilar o binário, a pergunta pode voltar.
+
+Para parar, use `make stop`. Para remover, use `make uninstall`; os dados em `~/.local/share/datasource-proxy` ficam.
 
 Abra http://127.0.0.1:7878. Na primeira vez você cria a senha de administrador. O painel mostra o comando `claude mcp add` com o token.
 

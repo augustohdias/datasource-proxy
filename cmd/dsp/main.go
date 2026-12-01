@@ -23,6 +23,7 @@ import (
 	"github.com/augusto/datasource-proxy/internal/mcpserver"
 	"github.com/augusto/datasource-proxy/internal/source"
 	"github.com/augusto/datasource-proxy/internal/store"
+	"github.com/augusto/datasource-proxy/internal/unlock"
 	"github.com/augusto/datasource-proxy/internal/vault"
 	"github.com/augusto/datasource-proxy/internal/web"
 )
@@ -41,6 +42,21 @@ func main() {
 		if err := serve(os.Args[2:]); err != nil {
 			log.Fatal(err)
 		}
+	case "unlock":
+		if err := cliUnlock(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "dsp:", err)
+			os.Exit(1)
+		}
+	case "lock":
+		if err := cliLock(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "dsp:", err)
+			os.Exit(1)
+		}
+	case "status":
+		if err := cliStatus(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "dsp:", err)
+			os.Exit(1)
+		}
 	case "version":
 		fmt.Println(version)
 	default:
@@ -53,8 +69,13 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage: dsp <command>
 
 commands:
-  serve     run the admin interface and the MCP endpoint
-  version   print the version`)
+  serve                        run the admin interface and the MCP endpoint
+  unlock <environment> <code>  open a one hour write session with a 2FA code
+  lock <environment>           close the environment's write session now
+  status                       list the open write sessions
+  version                      print the version
+
+unlock, lock and status take --addr (default 127.0.0.1:7878).`)
 }
 
 func defaultDataDir() string {
@@ -97,14 +118,15 @@ func serve(args []string) error {
 		return err
 	}
 
+	sessions := unlock.New(st)
 	mysqlPool := source.NewMySQLPool(st)
-	gw, err := gateway.New(st, mysqlPool)
+	gw, err := gateway.New(st, mysqlPool, sessions)
 	if err != nil {
 		return err
 	}
 
 	mcpURL := "http://" + *listen + "/mcp"
-	ui, err := web.New(st, web.Hooks{
+	ui, err := web.New(st, sessions, web.Hooks{
 		ConnectionChanged: mysqlPool.Forget,
 		TestConnection: func(ctx context.Context, c store.Connection) error {
 			if c.Kind != store.KindMySQL {

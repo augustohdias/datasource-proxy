@@ -14,10 +14,13 @@ import (
 	"github.com/augusto/datasource-proxy/internal/source"
 )
 
-const instructions = `datasource-proxy gives read access to the datasources the user configured.
+const instructions = `datasource-proxy gives access to the datasources the user configured.
 Start with list_environments, then describe_environment to see each source's tables and how to use them.
 Every call names an environment and a source. Anything outside the configured scope is denied by design:
-do not try to work around a denial, tell the user which permission is missing instead.`
+do not try to work around a denial, tell the user which permission is missing instead.
+Writes need a source in write mode and a 2FA unlock of the environment, valid for one hour. When a write
+is denied for lack of an unlock, ask the user to run "! dsp unlock <environment> <code>" themselves.
+Never ask the user for a 2FA code and never type one.`
 
 type sourceInput struct {
 	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
@@ -33,6 +36,16 @@ type queryInput struct {
 	Source      string `json:"source" jsonschema:"MySQL source name inside the environment"`
 	SQL         string `json:"sql" jsonschema:"exactly one SELECT statement over tables in the environment scope"`
 	MaxRows     int    `json:"max_rows,omitempty" jsonschema:"optional cap on returned rows (server cap is 1000)"`
+}
+
+type executeInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"MySQL source in write mode inside the environment"`
+	SQL         string `json:"sql" jsonschema:"exactly one INSERT, UPDATE or DELETE over tables in the environment scope; UPDATE and DELETE need a WHERE"`
+}
+
+type executeOutput struct {
+	AffectedRows int64 `json:"affected_rows"`
 }
 
 type tableInput struct {
@@ -84,6 +97,12 @@ func NewServer(g *gateway.Gateway, version string) *mcp.Server {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in queryInput) (*mcp.CallToolResult, *source.Result, error) {
 			res, err := g.MySQLQuery(ctx, in.Environment, in.Source, in.SQL, in.MaxRows)
 			return nil, res, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "mysql_execute", Description: "Run one INSERT, UPDATE or DELETE on a MySQL source in write mode. Needs the environment unlocked by the user's 2FA (one hour). UPDATE and DELETE need a WHERE; DDL, REPLACE and anything else are denied. A write that changes more rows than the environment's cap is rolled back."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in executeInput) (*mcp.CallToolResult, executeOutput, error) {
+			affected, err := g.MySQLExecute(ctx, in.Environment, in.Source, in.SQL)
+			return nil, executeOutput{AffectedRows: affected}, err
 		})
 
 	return s

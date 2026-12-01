@@ -2,29 +2,66 @@ package web
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/augusto/datasource-proxy/internal/store"
+	"github.com/augusto/datasource-proxy/internal/unlock"
 	"github.com/augusto/datasource-proxy/internal/vault"
 )
 
 func newTestServer(t *testing.T) (http.Handler, *store.Store) {
+	h, st, _ := newTestServerWithUnlock(t)
+	return h, st
+}
+
+func newTestServerWithUnlock(t *testing.T) (http.Handler, *store.Store, *unlock.Manager) {
 	t.Helper()
 	v, _ := vault.New(bytes.Repeat([]byte{1}, 32))
 	st, err := store.Open(filepath.Join(t.TempDir(), "dsp.db"), v)
 	require.NoError(t, err)
 	t.Cleanup(func() { st.Close() })
-	s, err := New(st, Hooks{MCPToken: func() string { return "tok" }, MCPURL: "http://127.0.0.1:7878/mcp"})
+	u := unlock.New(st)
+	s, err := New(st, u, Hooks{MCPToken: func() string { return "tok" }, MCPURL: "http://127.0.0.1:7878/mcp"})
 	require.NoError(t, err)
-	return s.Handler(), st
+	return s.Handler(), st, u
+}
+
+// enroll configures the 2FA and returns its secret.
+func enroll(t *testing.T, u *unlock.Manager) string {
+	t.Helper()
+	key, err := u.BeginEnrollment(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, u.ConfirmEnrollment(context.Background(), totpCode(t, key.Secret(), time.Now().Add(-30*time.Second))))
+	return key.Secret()
+}
+
+func totpCode(t *testing.T, secret string, at time.Time) string {
+	t.Helper()
+	c, err := totp.GenerateCode(secret, at)
+	require.NoError(t, err)
+	return c
+}
+
+func get(h http.Handler, path string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7878"+path, nil)
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
 }
 
 func post(h http.Handler, path string, form url.Values, cookie *http.Cookie, origin string) *httptest.ResponseRecorder {
@@ -67,7 +104,7 @@ func TestWeb_RefusesCrossOriginPost(t *testing.T) {
 }
 
 func TestWeb_SetupLoginAndProtectedPages(t *testing.T) {
-	h, _ := newTestServer(t)
+	h, _, u := newTestServerWithUnlock(t)
 	origin := "http://127.0.0.1:7878"
 
 	req := httptest.NewRequest(http.MethodGet, origin+"/", nil)
@@ -84,7 +121,7 @@ func TestWeb_SetupLoginAndProtectedPages(t *testing.T) {
 
 	rec = post(h, "/login", url.Values{"password": {"wrong-password-here"}}, nil, origin)
 	assert.Nil(t, sessionFrom(rec))
-	assert.Contains(t, rec.Body.String(), "Senha incorreta")
+	assert.Contains(t, rec.Body.String(), "Senha ou código incorretos")
 
 	rec = post(h, "/login", url.Values{"password": {"a-long-enough-password"}}, nil, origin)
 	session := sessionFrom(rec)
@@ -92,12 +129,20 @@ func TestWeb_SetupLoginAndProtectedPages(t *testing.T) {
 	assert.True(t, session.HttpOnly)
 	assert.Equal(t, http.SameSiteStrictMode, session.SameSite)
 
-	req = httptest.NewRequest(http.MethodGet, origin+"/", nil)
-	req.AddCookie(session)
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	assert.Equal(t, "/2fa", get(h, "/", session).Header().Get("Location"), "every page leads to the 2FA setup until it is done")
+	assert.Equal(t, http.StatusOK, get(h, "/2fa", session).Code)
+	assert.Equal(t, "image/png", get(h, "/2fa/qr.png", session).Header().Get("Content-Type"))
+
+	secret := enroll(t, u)
+	rec = get(h, "/", session)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "Bearer tok")
+	assert.Equal(t, http.StatusNotFound, get(h, "/2fa/qr.png", session).Code, "the QR code is gone once enrolled")
+
+	rec = post(h, "/login", url.Values{"password": {"a-long-enough-password"}}, nil, origin)
+	assert.Nil(t, sessionFrom(rec), "with 2FA the password alone does not log in")
+	rec = post(h, "/login", url.Values{"password": {"a-long-enough-password"}, "code": {totpCode(t, secret, time.Now())}}, nil, origin)
+	assert.NotNil(t, sessionFrom(rec))
 
 	req = httptest.NewRequest(http.MethodGet, origin+"/audit", nil)
 	rec = httptest.NewRecorder()
@@ -106,20 +151,22 @@ func TestWeb_SetupLoginAndProtectedPages(t *testing.T) {
 }
 
 func TestWeb_SavesAnEnvironmentWithScope(t *testing.T) {
-	h, st := newTestServer(t)
+	h, st, u := newTestServerWithUnlock(t)
 	origin := "http://127.0.0.1:7878"
 	rec := post(h, "/setup", url.Values{"password": {"a-long-enough-password"}, "confirm": {"a-long-enough-password"}}, nil, origin)
 	session := sessionFrom(rec)
+	enroll(t, u)
 
 	pw := "x"
 	connID, err := st.SaveConnection(t.Context(), store.Connection{Name: "appdb", Kind: store.KindMySQL, Host: "h", Port: 3306, TLS: store.TLSVerify}, &pw)
 	require.NoError(t, err)
 
 	rec = post(h, "/environments", url.Values{
-		"name":      {"prod"},
-		"source":    {"1"},
-		"mode_1":    {"read"},
-		"objects_1": {"campaigns: uma linha por campanha\n\ncreator_groups\ncampaigns: duplicada"},
+		"name":              {"prod"},
+		"source":            {"1"},
+		"mode_1":            {"write"},
+		"max_affected_rows": {"7"},
+		"objects_1":         {"campaigns: uma linha por campanha\n\ncreator_groups\ncampaigns: duplicada"},
 	}, session, origin)
 	require.Equal(t, http.StatusSeeOther, rec.Code)
 
@@ -127,8 +174,54 @@ func TestWeb_SavesAnEnvironmentWithScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, env.Sources, 1)
 	assert.Equal(t, connID, env.Sources[0].ConnectionID)
+	assert.Equal(t, store.ModeWrite, env.Sources[0].Mode)
+	assert.Equal(t, 7, env.MaxAffectedRows)
 	assert.Equal(t, []store.EnvObject{
 		{Name: "campaigns", Description: "uma linha por campanha"},
 		{Name: "creator_groups"},
 	}, env.Sources[0].Objects)
+}
+
+func apiPost(h http.Handler, path, body string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7878"+path, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestWeb_APIAnswersOnlyTheCommandLine(t *testing.T) {
+	h, _, _ := newTestServerWithUnlock(t)
+	body := `{"environment":"prod","code":"123456"}`
+
+	assert.Equal(t, http.StatusForbidden, apiPost(h, "/api/unlock", body, nil).Code, "no CLI header")
+	assert.Equal(t, http.StatusForbidden, apiPost(h, "/api/unlock", body, map[string]string{"X-DSP-CLI": "1", "Origin": "http://127.0.0.1:7878"}).Code,
+		"a browser always sends Origin")
+}
+
+func TestWeb_APIUnlocksWithAValidCode(t *testing.T) {
+	h, st, u := newTestServerWithUnlock(t)
+	secret := enroll(t, u)
+	_, err := st.SaveEnvironment(context.Background(), store.Environment{Name: "prod"})
+	require.NoError(t, err)
+	cli := map[string]string{"X-DSP-CLI": "1"}
+
+	rec := apiPost(h, "/api/unlock", `{"environment":"prod","code":"000000"}`, cli)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	_, ok := u.Active("prod")
+	assert.False(t, ok)
+
+	rec = apiPost(h, "/api/unlock", `{"environment":"prod","code":"`+totpCode(t, secret, time.Now())+`"}`, cli)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var session unlock.Session
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &session))
+	assert.Equal(t, "prod", session.Environment)
+	_, ok = u.Active("prod")
+	assert.True(t, ok)
+
+	assert.Equal(t, http.StatusOK, apiPost(h, "/api/lock", `{"environment":"prod"}`, cli).Code)
+	_, ok = u.Active("prod")
+	assert.False(t, ok)
 }

@@ -1,5 +1,12 @@
 {{define "dashboard.html"}}{{template "head" .}}{{template "nav"}}<main>
 {{template "messages" .}}
+<div class="card"><h2>Escrita liberada</h2>
+{{with .Data}}{{if .Sessions}}<table><tr><th>Ambiente</th><th>Até</th><th></th></tr>
+{{range .Sessions}}<tr><td>{{.Environment}}</td><td>{{.Expires.Local.Format "15:04:05"}}</td>
+<td><form class="inline" method="post" action="/sessions/{{.Environment}}/lock"><button class="danger">Encerrar</button></form></td></tr>{{end}}
+</table>{{else}}<p class="muted">Nenhum ambiente com escrita liberada. Para liberar por 1 hora: <code>! dsp unlock &lt;ambiente&gt; &lt;código&gt;</code> ou a tela <a href="/unlock">Liberar escrita</a>.</p>{{end}}{{end}}
+</div>
+
 <div class="card"><h2>Conexões</h2>
 {{with .Data}}{{if .Connections}}<table><tr><th>Nome</th><th>Tipo</th><th>Endereço</th><th>Banco</th><th>Senha</th></tr>
 {{range .Connections}}<tr><td><a href="/connections/{{.ID}}">{{.Name}}</a></td><td>{{.Kind}}</td><td>{{.Host}}:{{.Port}}</td><td>{{.Database}}</td><td>{{if .HasSecret}}guardada{{else}}<span class="muted">nenhuma</span>{{end}}</td></tr>{{end}}

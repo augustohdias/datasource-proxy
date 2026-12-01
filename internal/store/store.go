@@ -59,8 +59,13 @@ type Environment struct {
 	ID          int64
 	Name        string
 	Description string
-	Sources     []EnvSource
+	// MaxAffectedRows caps the rows one write may change; a write above it is rolled back.
+	MaxAffectedRows int
+	Sources         []EnvSource
 }
+
+// DefaultMaxAffectedRows is the cap of a new environment.
+const DefaultMaxAffectedRows = 100
 
 // EnvSource is one connection inside an environment, with its mode and the objects it exposes.
 type EnvSource struct {
@@ -88,6 +93,8 @@ type AuditEntry struct {
 	Reason      string
 	Rows        int
 	DurationMS  int64
+	// Session is the write session that authorized the call; empty for reads.
+	Session string
 }
 
 // Audit decisions.
@@ -164,10 +171,38 @@ func Open(path string, v *vault.Vault) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrating the store: %w", err)
 	}
+	if err := addColumn(db, "audit", "session", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrating the store: %w", err)
+	}
+	if err := addColumn(db, "environments", "max_affected_rows", "INTEGER NOT NULL DEFAULT 100"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrating the store: %w", err)
+	}
 	return &Store{db: db, vault: v}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// addColumn adds a column to a table created by an older version, once.
+func addColumn(db *sql.DB, table, column, definition string) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + definition)
+	return err
+}
 
 // --- settings ---
 
@@ -182,6 +217,11 @@ func (s *Store) Setting(ctx context.Context, key string) ([]byte, error) {
 
 func (s *Store) SetSetting(ctx context.Context, key string, value []byte) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+func (s *Store) DeleteSetting(ctx context.Context, key string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key)
 	return err
 }
 
@@ -351,7 +391,7 @@ func (s *Store) EnvironmentByName(ctx context.Context, name string) (Environment
 
 func (s *Store) Environment(ctx context.Context, id int64) (Environment, error) {
 	var e Environment
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, description FROM environments WHERE id = ?`, id).Scan(&e.ID, &e.Name, &e.Description)
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, description, max_affected_rows FROM environments WHERE id = ?`, id).Scan(&e.ID, &e.Name, &e.Description, &e.MaxAffectedRows)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -396,6 +436,9 @@ func (s *Store) SaveEnvironment(ctx context.Context, e Environment) (int64, erro
 	if strings.TrimSpace(e.Name) == "" {
 		return 0, errors.New("name is required")
 	}
+	if e.MaxAffectedRows <= 0 {
+		e.MaxAffectedRows = DefaultMaxAffectedRows
+	}
 	for _, src := range e.Sources {
 		if !src.Mode.Valid() {
 			return 0, fmt.Errorf("unknown mode %q", src.Mode)
@@ -409,7 +452,7 @@ func (s *Store) SaveEnvironment(ctx context.Context, e Environment) (int64, erro
 	defer tx.Rollback()
 
 	if e.ID == 0 {
-		res, err := tx.ExecContext(ctx, `INSERT INTO environments (name, description) VALUES (?, ?)`, e.Name, e.Description)
+		res, err := tx.ExecContext(ctx, `INSERT INTO environments (name, description, max_affected_rows) VALUES (?, ?, ?)`, e.Name, e.Description, e.MaxAffectedRows)
 		if err != nil {
 			return 0, err
 		}
@@ -417,7 +460,7 @@ func (s *Store) SaveEnvironment(ctx context.Context, e Environment) (int64, erro
 			return 0, err
 		}
 	} else {
-		if _, err := tx.ExecContext(ctx, `UPDATE environments SET name = ?, description = ? WHERE id = ?`, e.Name, e.Description, e.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE environments SET name = ?, description = ?, max_affected_rows = ? WHERE id = ?`, e.Name, e.Description, e.MaxAffectedRows, e.ID); err != nil {
 			return 0, err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM env_sources WHERE env_id = ?`, e.ID); err != nil {
@@ -449,13 +492,13 @@ func (s *Store) Audit(ctx context.Context, a AuditEntry) error {
 	if a.At.IsZero() {
 		a.At = time.Now()
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO audit (at, environment, source, tool, statement, decision, reason, rows, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.At.UTC().Format(time.RFC3339Nano), a.Environment, a.Source, a.Tool, a.Statement, a.Decision, a.Reason, a.Rows, a.DurationMS)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO audit (at, environment, source, tool, statement, decision, reason, rows, duration_ms, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.At.UTC().Format(time.RFC3339Nano), a.Environment, a.Source, a.Tool, a.Statement, a.Decision, a.Reason, a.Rows, a.DurationMS, a.Session)
 	return err
 }
 
 func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, at, environment, source, tool, statement, decision, reason, rows, duration_ms FROM audit ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, at, environment, source, tool, statement, decision, reason, rows, duration_ms, session FROM audit ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -464,7 +507,7 @@ func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEntry, error) {
 	for rows.Next() {
 		var a AuditEntry
 		var at string
-		if err := rows.Scan(&a.ID, &at, &a.Environment, &a.Source, &a.Tool, &a.Statement, &a.Decision, &a.Reason, &a.Rows, &a.DurationMS); err != nil {
+		if err := rows.Scan(&a.ID, &at, &a.Environment, &a.Source, &a.Tool, &a.Statement, &a.Decision, &a.Reason, &a.Rows, &a.DurationMS, &a.Session); err != nil {
 			return nil, err
 		}
 		a.At, _ = time.Parse(time.RFC3339Nano, at)

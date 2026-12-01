@@ -7,8 +7,10 @@ import (
 	"crypto/rand"
 	"embed"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"html/template"
+	"image/png"
 	"net"
 	"net/http"
 	"net/url"
@@ -20,6 +22,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/augusto/datasource-proxy/internal/store"
+	"github.com/augusto/datasource-proxy/internal/unlock"
 )
 
 //go:embed templates/*.html
@@ -39,15 +42,20 @@ type Hooks struct {
 	MCPURL            string
 }
 
+// cliHeader marks a request from the dsp command line. A browser cannot send it cross-origin without a
+// CORS preflight, which this server never grants, so it stands in for the Origin check on /api.
+const cliHeader = "X-DSP-CLI"
+
 type Server struct {
 	store    *store.Store
+	unlock   *unlock.Manager
 	hooks    Hooks
 	tmpl     *template.Template
 	mu       sync.Mutex
 	sessions map[string]time.Time
 }
 
-func New(s *store.Store, hooks Hooks) (*Server, error) {
+func New(s *store.Store, u *unlock.Manager, hooks Hooks) (*Server, error) {
 	tmpl, err := template.New("").Funcs(template.FuncMap{
 		"objectsText": objectsText,
 		"hasSource":   hasSource,
@@ -57,7 +65,7 @@ func New(s *store.Store, hooks Hooks) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{store: s, hooks: hooks, tmpl: tmpl, sessions: map[string]time.Time{}}, nil
+	return &Server{store: s, unlock: u, hooks: hooks, tmpl: tmpl, sessions: map[string]time.Time{}}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -79,6 +87,17 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /environments", s.auth(s.saveEnvironment))
 	mux.Handle("POST /environments/{id}/delete", s.auth(s.deleteEnvironment))
 	mux.Handle("GET /audit", s.auth(s.auditLog))
+
+	mux.Handle("GET /2fa", s.authAllowing2FASetup(s.twoFactorForm))
+	mux.Handle("GET /2fa/qr.png", s.authAllowing2FASetup(s.twoFactorQR))
+	mux.Handle("POST /2fa", s.authAllowing2FASetup(s.twoFactorConfirm))
+	mux.Handle("GET /unlock", s.auth(s.unlockForm))
+	mux.Handle("POST /unlock", s.auth(s.unlockSubmit))
+	mux.Handle("POST /sessions/{env}/lock", s.auth(s.lockSession))
+
+	mux.HandleFunc("POST /api/unlock", s.apiUnlock)
+	mux.HandleFunc("POST /api/lock", s.apiLock)
+	mux.HandleFunc("GET /api/sessions", s.apiSessions)
 	return localOnly(mux)
 }
 
@@ -89,7 +108,12 @@ func localOnly(next http.Handler) http.Handler {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
-		if r.Method == http.MethodPost {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if r.Header.Get(cliHeader) != "1" || r.Header.Get("Origin") != "" {
+				http.Error(w, "the API only answers the dsp command line", http.StatusForbidden)
+				return
+			}
+		} else if r.Method == http.MethodPost {
 			origin := r.Header.Get("Origin")
 			if origin == "" {
 				http.Error(w, "missing origin", http.StatusForbidden)
@@ -131,7 +155,21 @@ func (s *Server) hasAdmin(ctx context.Context) bool {
 	return err == nil
 }
 
+// auth requires a logged in admin with 2FA configured: until it is, every page leads to the 2FA setup.
 func (s *Server) auth(h http.HandlerFunc) http.Handler {
+	return s.requireLogin(func(w http.ResponseWriter, r *http.Request) {
+		if !s.unlock.Enrolled(r.Context()) {
+			http.Redirect(w, r, "/2fa", http.StatusSeeOther)
+			return
+		}
+		h(w, r)
+	})
+}
+
+// authAllowing2FASetup requires a logged in admin only, so the 2FA setup itself is reachable.
+func (s *Server) authAllowing2FASetup(h http.HandlerFunc) http.Handler { return s.requireLogin(h) }
+
+func (s *Server) requireLogin(h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.hasAdmin(r.Context()) {
 			http.Redirect(w, r, "/setup", http.StatusSeeOther)
@@ -213,15 +251,23 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/setup", http.StatusSeeOther)
 		return
 	}
-	s.render(w, "login.html", page{Title: "Entrar"})
+	s.render(w, "login.html", page{Title: "Entrar", Data: s.unlock.Enrolled(r.Context())})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	enrolled := s.unlock.Enrolled(r.Context())
 	hash, err := s.store.Setting(r.Context(), adminHashKey)
 	if err != nil || bcrypt.CompareHashAndPassword(hash, []byte(r.FormValue("password"))) != nil {
 		time.Sleep(time.Second)
-		s.render(w, "login.html", page{Title: "Entrar", Error: "Senha incorreta."})
+		s.render(w, "login.html", page{Title: "Entrar", Error: "Senha ou código incorretos.", Data: enrolled})
 		return
+	}
+	if enrolled {
+		if err := s.unlock.Verify(r.Context(), strings.TrimSpace(r.FormValue("code"))); err != nil {
+			time.Sleep(time.Second)
+			s.render(w, "login.html", page{Title: "Entrar", Error: codeError(err), Data: enrolled})
+			return
+		}
 	}
 	s.startSession(w)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -242,6 +288,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 type dashboardData struct {
 	Connections  []store.Connection
 	Environments []store.Environment
+	Sessions     []unlock.Session
 	MCPURL       string
 	MCPToken     string
 }
@@ -258,7 +305,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "dashboard.html", page{Title: "Painel", Flash: r.URL.Query().Get("ok"), Data: dashboardData{
-		Connections: conns, Environments: envs, MCPURL: s.hooks.MCPURL, MCPToken: s.hooks.MCPToken(),
+		Connections: conns, Environments: envs, Sessions: s.unlock.Sessions(), MCPURL: s.hooks.MCPURL, MCPToken: s.hooks.MCPToken(),
 	}})
 }
 
@@ -365,7 +412,8 @@ func (s *Server) saveEnvironment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
-	env := store.Environment{ID: id, Name: strings.TrimSpace(r.FormValue("name")), Description: strings.TrimSpace(r.FormValue("description"))}
+	maxRows, _ := strconv.Atoi(r.FormValue("max_affected_rows"))
+	env := store.Environment{ID: id, Name: strings.TrimSpace(r.FormValue("name")), Description: strings.TrimSpace(r.FormValue("description")), MaxAffectedRows: maxRows}
 	for _, raw := range r.Form["source"] {
 		connID, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
@@ -459,4 +507,149 @@ func (s *Server) auditLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "audit.html", page{Title: "Auditoria", Data: entries})
+}
+
+// --- 2FA ---
+
+func codeError(err error) string {
+	switch {
+	case errors.Is(err, unlock.ErrLockedOut):
+		return "Muitos códigos errados. Espere alguns minutos."
+	case errors.Is(err, unlock.ErrNotEnrolled):
+		return "O 2FA ainda não foi configurado."
+	default:
+		return "Código inválido ou já usado."
+	}
+}
+
+type twoFactorData struct {
+	Enrolled bool
+	Secret   string
+}
+
+func (s *Server) twoFactorForm(w http.ResponseWriter, r *http.Request) {
+	if s.unlock.Enrolled(r.Context()) {
+		s.render(w, "twofactor.html", page{Title: "2FA", Data: twoFactorData{Enrolled: true}})
+		return
+	}
+	key, err := s.unlock.BeginEnrollment(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.render(w, "twofactor.html", page{Title: "Configurar 2FA", Data: twoFactorData{Secret: key.Secret()}})
+}
+
+func (s *Server) twoFactorQR(w http.ResponseWriter, r *http.Request) {
+	if s.unlock.Enrolled(r.Context()) {
+		http.NotFound(w, r)
+		return
+	}
+	key, err := s.unlock.BeginEnrollment(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	img, err := key.Image(240, 240)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = png.Encode(w, img)
+}
+
+func (s *Server) twoFactorConfirm(w http.ResponseWriter, r *http.Request) {
+	if s.unlock.Enrolled(r.Context()) {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	if err := s.unlock.ConfirmEnrollment(r.Context(), strings.TrimSpace(r.FormValue("code"))); err != nil {
+		key, _ := s.unlock.BeginEnrollment(r.Context())
+		secret := ""
+		if key != nil {
+			secret = key.Secret()
+		}
+		s.render(w, "twofactor.html", page{Title: "Configurar 2FA", Error: "Código inválido. Confira o relógio do celular e tente de novo.", Data: twoFactorData{Secret: secret}})
+		return
+	}
+	http.Redirect(w, r, "/?ok=2FA+configurado", http.StatusSeeOther)
+}
+
+// --- write sessions ---
+
+type unlockData struct {
+	Environments []store.Environment
+	Selected     string
+}
+
+func (s *Server) unlockForm(w http.ResponseWriter, r *http.Request) {
+	envs, err := s.store.Environments(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.render(w, "unlock.html", page{Title: "Liberar escrita", Data: unlockData{Environments: envs, Selected: r.URL.Query().Get("env")}})
+}
+
+func (s *Server) unlockSubmit(w http.ResponseWriter, r *http.Request) {
+	env := r.FormValue("environment")
+	session, err := s.unlock.Unlock(r.Context(), env, strings.TrimSpace(r.FormValue("code")))
+	if err != nil {
+		envs, _ := s.store.Environments(r.Context())
+		s.render(w, "unlock.html", page{Title: "Liberar escrita", Error: codeError(err), Data: unlockData{Environments: envs, Selected: env}})
+		return
+	}
+	http.Redirect(w, r, "/?ok="+url.QueryEscape("Escrita liberada em "+env+" até "+session.Expires.Local().Format("15:04")), http.StatusSeeOther)
+}
+
+func (s *Server) lockSession(w http.ResponseWriter, r *http.Request) {
+	s.unlock.Lock(r.PathValue("env"))
+	http.Redirect(w, r, "/?ok=Sessão+encerrada", http.StatusSeeOther)
+}
+
+// --- API for the dsp command line ---
+
+type apiRequest struct {
+	Environment string `json:"environment"`
+	Code        string `json:"code"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) apiUnlock(w http.ResponseWriter, r *http.Request) {
+	var req apiRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	session, err := s.unlock.Unlock(r.Context(), req.Environment, strings.TrimSpace(req.Code))
+	if err != nil {
+		status := http.StatusUnauthorized
+		if errors.Is(err, unlock.ErrLockedOut) {
+			status = http.StatusTooManyRequests
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, session)
+}
+
+func (s *Server) apiLock(w http.ResponseWriter, r *http.Request) {
+	var req apiRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	s.unlock.Lock(req.Environment)
+	writeJSON(w, http.StatusOK, map[string]string{"locked": req.Environment})
+}
+
+func (s *Server) apiSessions(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.unlock.Sessions())
 }

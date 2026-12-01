@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -16,10 +17,19 @@ import (
 	"github.com/augusto/datasource-proxy/internal/gateway"
 	"github.com/augusto/datasource-proxy/internal/source"
 	"github.com/augusto/datasource-proxy/internal/store"
+	"github.com/augusto/datasource-proxy/internal/unlock"
 	"github.com/augusto/datasource-proxy/internal/vault"
 )
 
 type noMySQL struct{}
+
+func (noMySQL) ExecWrite(context.Context, store.Connection, string, int64, time.Duration) (int64, error) {
+	panic("a denied call must never reach the datasource")
+}
+
+type noSessions struct{}
+
+func (noSessions) Active(string) (unlock.Session, bool) { return unlock.Session{}, false }
 
 func (noMySQL) QueryReadOnly(context.Context, store.Connection, string, source.Limits) (*source.Result, error) {
 	panic("a denied call must never reach the datasource")
@@ -44,7 +54,7 @@ func newTestEndpoint(t *testing.T) *httptest.Server {
 	_, err = st.SaveEnvironment(context.Background(), store.Environment{Name: "prod", Sources: []store.EnvSource{{ConnectionID: connID, Mode: store.ModeRead, Objects: []store.EnvObject{{Name: "campaigns"}}}}})
 	require.NoError(t, err)
 
-	gw, err := gateway.New(st, noMySQL{})
+	gw, err := gateway.New(st, noMySQL{}, noSessions{})
 	require.NoError(t, err)
 	srv := httptest.NewServer(Handler(NewServer(gw, "test"), func() string { return "right-token" }))
 	t.Cleanup(srv.Close)
@@ -82,7 +92,7 @@ func TestServer_ListsToolsAndDeniesAWrite(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
 	}
-	assert.ElementsMatch(t, []string{"list_environments", "describe_environment", "mysql_list_tables", "mysql_describe_table", "mysql_query"}, names)
+	assert.ElementsMatch(t, []string{"list_environments", "describe_environment", "mysql_list_tables", "mysql_describe_table", "mysql_query", "mysql_execute"}, names)
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "mysql_query", Arguments: map[string]any{
 		"environment": "prod", "source": "appdb", "sql": "DELETE FROM campaigns",

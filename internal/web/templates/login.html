@@ -1,5 +1,6 @@
 {{define "login.html"}}{{template "head" .}}<main>
 <div class="card"><h1>Entrar</h1>{{template "messages" .}}
 <form method="post" action="/login"><label>Senha</label><input type="password" name="password" autocomplete="current-password" required autofocus>
+{{if .Data}}<label>Código do 2FA</label><input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>{{end}}
 <div class="actions"><button>Entrar</button></div></form></div>
 {{template "foot"}}{{end}}

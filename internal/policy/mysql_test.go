@@ -78,3 +78,49 @@ func TestMySQLReadPolicy_EmptyScopeDeniesEverything(t *testing.T) {
 
 	assert.Error(t, p.Check("SELECT * FROM campaigns", NewScope("appdb", nil)))
 }
+
+func TestMySQLWritePolicy(t *testing.T) {
+	p, err := NewMySQLReadPolicy()
+	require.NoError(t, err)
+	scope := NewScope("appdb", []string{"campaigns", "creator_groups"})
+
+	allowed := []string{
+		"INSERT INTO campaigns (id, title) VALUES (1, 'x')",
+		"INSERT INTO campaigns (id) SELECT campaign_id FROM creator_groups WHERE id = 1",
+		"INSERT INTO campaigns (id, title) VALUES (1, 'x') ON DUPLICATE KEY UPDATE title = 'x'",
+		"UPDATE campaigns SET title = 'x' WHERE id = 1",
+		"UPDATE campaigns c JOIN creator_groups g ON g.campaign_id = c.id SET c.title = g.title WHERE g.id = 2",
+		"DELETE FROM campaigns WHERE id = 1",
+		"DELETE FROM appdb.campaigns WHERE id = 1 LIMIT 1",
+	}
+	for _, sql := range allowed {
+		assert.NoError(t, p.CheckWrite(sql, scope), sql)
+	}
+
+	denied := []string{
+		"UPDATE campaigns SET title = 'x'",
+		"DELETE FROM campaigns",
+		"REPLACE INTO campaigns (id) VALUES (1)",
+		"INSERT INTO brands (id) VALUES (1)",
+		"INSERT INTO campaigns (id) SELECT id FROM brands",
+		"UPDATE campaigns SET title = 'x' WHERE brand_id IN (SELECT id FROM brands)",
+		"DELETE FROM other_db.campaigns WHERE id = 1",
+		"UPDATE campaigns SET title = LOAD_FILE('/etc/passwd') WHERE id = 1",
+		"DROP TABLE campaigns",
+		"ALTER TABLE campaigns ADD COLUMN x INT",
+		"CREATE TABLE x (id INT)",
+		"TRUNCATE campaigns",
+		"RENAME TABLE campaigns TO c2",
+		"GRANT ALL ON *.* TO 'x'@'%'",
+		"SET GLOBAL read_only = 0",
+		"SELECT * FROM campaigns",
+		"DELETE FROM campaigns WHERE id = 1; DELETE FROM campaigns WHERE id = 2",
+		"LOAD DATA INFILE '/tmp/x' INTO TABLE campaigns",
+		"CALL wipe()",
+	}
+	for _, sql := range denied {
+		err := p.CheckWrite(sql, scope)
+		assert.Error(t, err, sql)
+		assert.True(t, IsDenied(err), sql)
+	}
+}

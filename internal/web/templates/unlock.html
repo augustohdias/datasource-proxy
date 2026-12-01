@@ -1,0 +1,9 @@
+{{define "unlock.html"}}{{template "head" .}}{{template "nav"}}<main>
+{{template "messages" .}}
+<div class="card"><h1>Liberar escrita</h1>
+<p class="muted">Libera a escrita de um ambiente por 1 hora, contada a partir de agora. Só valem as fontes que estão em modo leitura e escrita. Também dá para liberar pelo terminal: <code>! dsp unlock &lt;ambiente&gt; &lt;código&gt;</code>.</p>
+{{with .Data}}<form method="post" action="/unlock">
+<label>Ambiente</label><select name="environment">{{$sel := .Selected}}{{range .Environments}}<option value="{{.Name}}" {{if eq .Name $sel}}selected{{end}}>{{.Name}}</option>{{end}}</select>
+<label>Código do 2FA</label><input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus>
+<div class="actions"><button>Liberar por 1 hora</button></div></form>{{end}}</div>
+{{template "foot"}}{{end}}

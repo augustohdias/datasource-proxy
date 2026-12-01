@@ -158,3 +158,40 @@ func (p *MySQLPool) QueryReadOnly(ctx context.Context, c store.Connection, state
 	}
 	return result, rows.Err()
 }
+
+// ErrTooManyRows is returned when a write changed more rows than allowed; the write was rolled back.
+type ErrTooManyRows struct{ Affected, Max int64 }
+
+func (e *ErrTooManyRows) Error() string {
+	return fmt.Sprintf("the write changed %d rows, above the cap of %d: rolled back", e.Affected, e.Max)
+}
+
+// ExecWrite runs one write inside a transaction and commits only if it changed at most maxAffected
+// rows. Rows changed by ON DELETE CASCADE or triggers are not counted by MySQL.
+func (p *MySQLPool) ExecWrite(ctx context.Context, c store.Connection, statement string, maxAffected int64, timeout time.Duration) (int64, error) {
+	db, err := p.db(ctx, c)
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, statement)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if affected > maxAffected {
+		return affected, &ErrTooManyRows{Affected: affected, Max: maxAffected}
+	}
+	return affected, tx.Commit()
+}

@@ -105,3 +105,18 @@ func TestStore_AuditIsAppendOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, log, 1)
 }
+
+func TestStore_EnvironmentDefaultsTheAffectedRowsCap(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+
+	id, err := s.SaveEnvironment(ctx, Environment{Name: "prod"})
+	require.NoError(t, err)
+	env, _ := s.Environment(ctx, id)
+	assert.Equal(t, DefaultMaxAffectedRows, env.MaxAffectedRows)
+
+	_, err = s.SaveEnvironment(ctx, Environment{ID: id, Name: "prod", MaxAffectedRows: 5})
+	require.NoError(t, err)
+	env, _ = s.Environment(ctx, id)
+	assert.Equal(t, 5, env.MaxAffectedRows)
+}

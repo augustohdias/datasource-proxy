@@ -51,7 +51,7 @@ var sideEffectFunctions = map[string]bool{
 	"sys_exec": true, "sys_eval": true,
 }
 
-// MySQLReadPolicy checks one SQL text for a read-only session.
+// MySQLReadPolicy checks one SQL text: Check for a read session, CheckWrite for a write session.
 type MySQLReadPolicy struct {
 	parser *sqlparser.Parser
 }
@@ -64,28 +64,66 @@ func NewMySQLReadPolicy() (*MySQLReadPolicy, error) {
 	return &MySQLReadPolicy{parser: p}, nil
 }
 
+// parseOne splits and parses exactly one statement.
+func (p *MySQLReadPolicy) parseOne(sql string) (sqlparser.Statement, error) {
+	pieces, err := p.parser.SplitStatementToPieces(sql)
+	if err != nil {
+		return nil, deny("could not split the statement: %v", err)
+	}
+	if len(pieces) != 1 {
+		return nil, deny("exactly one statement per call, got %d", len(pieces))
+	}
+	stmt, err := p.parser.Parse(pieces[0])
+	if err != nil {
+		return nil, deny("could not parse the statement: %v", err)
+	}
+	return stmt, nil
+}
+
 // Check accepts exactly one SELECT (or UNION of SELECTs) whose every table is in scope, with no
 // INTO, no locking clause and no side effect function. Anything else is denied.
 func (p *MySQLReadPolicy) Check(sql string, scope Scope) error {
-	pieces, err := p.parser.SplitStatementToPieces(sql)
+	stmt, err := p.parseOne(sql)
 	if err != nil {
-		return deny("could not split the statement: %v", err)
+		return err
 	}
-	if len(pieces) != 1 {
-		return deny("exactly one statement per call, got %d", len(pieces))
-	}
-
-	stmt, err := p.parser.Parse(pieces[0])
-	if err != nil {
-		return deny("could not parse the statement: %v", err)
-	}
-
 	switch stmt.(type) {
 	case *sqlparser.Select, *sqlparser.Union:
 	default:
 		return deny("only SELECT is allowed in a read session, got %T", stmt)
 	}
+	return checkTree(stmt, scope)
+}
 
+// CheckWrite accepts exactly one INSERT, UPDATE or DELETE whose every table is in scope. UPDATE and
+// DELETE need a WHERE; REPLACE, DDL and anything else are denied.
+func (p *MySQLReadPolicy) CheckWrite(sql string, scope Scope) error {
+	stmt, err := p.parseOne(sql)
+	if err != nil {
+		return err
+	}
+	switch n := stmt.(type) {
+	case *sqlparser.Insert:
+		if n.Action != sqlparser.InsertAct {
+			return deny("REPLACE is not allowed")
+		}
+	case *sqlparser.Update:
+		if n.Where == nil {
+			return deny("UPDATE without WHERE is not allowed")
+		}
+	case *sqlparser.Delete:
+		if n.Where == nil {
+			return deny("DELETE without WHERE is not allowed")
+		}
+	default:
+		return deny("only INSERT, UPDATE and DELETE are allowed in a write session, got %T", stmt)
+	}
+	return checkTree(stmt, scope)
+}
+
+// checkTree walks the statement: no INTO, no locking read, no side effect function, and every table
+// (outside the CTEs it defines) inside the scope.
+func checkTree(stmt sqlparser.Statement, scope Scope) error {
 	ctes := map[string]bool{}
 	var violation error
 	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {

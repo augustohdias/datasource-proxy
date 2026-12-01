@@ -1,0 +1,13 @@
+{{define "twofactor.html"}}{{template "head" .}}{{template "nav"}}<main>
+{{template "messages" .}}
+{{with .Data}}{{if .Enrolled}}<div class="card"><h1>2FA</h1><p>O 2FA está configurado. Ele é pedido no login desta interface e para liberar escrita em qualquer ambiente.</p></div>
+{{else}}<div class="card"><h1>Configurar 2FA</h1>
+<p>O 2FA é obrigatório. Ele protege o login desta interface e a liberação de escrita.</p>
+<ol><li>Abra um app autenticador (Google Authenticator, 1Password, Authy).</li>
+<li>Leia o QR code. Se preferir, digite a chave abaixo.</li>
+<li>Digite o código de 6 dígitos que o app mostrar.</li></ol>
+<p><img src="/2fa/qr.png" width="240" height="240" alt="QR code do 2FA"></p>
+<p><small>Chave: <code>{{.Secret}}</code></small></p>
+<form method="post" action="/2fa"><label>Código</label><input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus>
+<div class="actions"><button>Confirmar</button></div></form></div>{{end}}{{end}}
+{{template "foot"}}{{end}}

@@ -16,7 +16,30 @@ A LLM nunca vê host, usuário ou senha: ela pede por **ambiente** e **fonte**, 
   - Negados: `INTO OUTFILE`, `FOR UPDATE`, `LOAD_FILE`, `SLEEP`, `BENCHMARK` e as funções de lock.
   - O comando roda numa transação `READ ONLY`, então o próprio servidor recusa qualquer escrita.
   - Limites: 1000 linhas, 1 MB e 30 s.
-- Log de auditoria só de inclusão, com cada chamada, permitida ou negada.
+- Log de auditoria só de inclusão, com cada chamada, permitida ou negada. Cada escrita registra a sessão de 2FA que a autorizou.
+
+## Escrita com 2FA
+
+- O 2FA (TOTP) é obrigatório. Depois de criar a senha de administrador, a interface só abre a configuração do 2FA. Depois disso, o login pede senha e código.
+- A escrita exige duas coisas:
+  - a fonte em modo **leitura e escrita** no ambiente;
+  - o ambiente **liberado** com um código do 2FA.
+- A liberação vale 1 hora, contada desde o desbloqueio. Usar a sessão não estende o prazo. Reiniciar o proxy encerra todas as sessões.
+- Formas de liberar:
+  - `dsp unlock <ambiente> <código>` no terminal. No chat do Claude Code ou no remote control: `! dsp unlock prod 123456`.
+  - A tela `/unlock` da interface.
+- Formas de encerrar antes: `dsp lock <ambiente>` ou o botão "Encerrar" no painel. Para ver as sessões abertas: `dsp status`.
+- Cada código vale uma vez. Cinco códigos errados seguidos bloqueiam as liberações por 5 minutos.
+- A LLM nunca recebe nem digita o código. Quando falta liberação, a escrita é negada com a instrução do comando para você rodar.
+- Regras da escrita no MySQL:
+  - Um `INSERT`, `UPDATE` ou `DELETE` por chamada, só em tabelas do escopo.
+  - `UPDATE` e `DELETE` precisam de `WHERE`.
+  - `REPLACE`, DDL (`DROP`, `ALTER`, `CREATE`, `TRUNCATE`, `RENAME`), `GRANT`, `LOAD DATA` e `CALL` são sempre negados.
+  - A escrita roda numa transação. Se alterar mais linhas que o limite do ambiente (padrão 100), o proxy desfaz e nega. Linhas alteradas por `ON DELETE CASCADE` ou por triggers não entram na conta do MySQL.
+
+## Limites do que o proxy protege
+
+O proxy controla o caminho MCP: o que a LLM pede pelas ferramentas. Um processo que roda com o seu usuário do sistema também consegue ler o keyring e o arquivo de dados. Isso inclui um terminal que a LLM controla. Para que a LLM não tenha esse caminho, não dê a ela shell livre nas sessões em que ela usa o proxy, ou rode o proxy com outro usuário do sistema.
 
 ## Instalação
 
@@ -49,7 +72,6 @@ Prefira cadastrar um usuário de banco só de leitura. O proxy já barra escrita
 
 ## Próximas fases
 
-2. TOTP, sessão de escrita de 1 hora (`dsp unlock <ambiente> <código>` ou tela `/unlock`) e escrita no MySQL.
 3. MongoDB.
 4. Qdrant.
 5. Mascaramento de colunas sensíveis.

@@ -89,7 +89,7 @@ func newMongoGateway(t *testing.T, mode store.Mode, objects ...string) (*Gateway
 
 	fake := &fakeMongo{}
 	sessions := fakeSessions{}
-	g, err := New(s, &fakeMySQL{}, fake, sessions)
+	g, err := New(s, &fakeMySQL{}, fake, nil, sessions)
 	require.NoError(t, err)
 	return g, s, fake, sessions
 }

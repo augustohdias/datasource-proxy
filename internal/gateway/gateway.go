@@ -32,17 +32,18 @@ type Gateway struct {
 	store    *store.Store
 	mysql    MySQLRunner
 	mongo    MongoRunner
+	qdrant   QdrantRunner
 	sessions Sessions
 	policy   *policy.MySQLReadPolicy
 	limits   source.Limits
 }
 
-func New(s *store.Store, mysql MySQLRunner, mongo MongoRunner, sessions Sessions) (*Gateway, error) {
+func New(s *store.Store, mysql MySQLRunner, mongo MongoRunner, qdrant QdrantRunner, sessions Sessions) (*Gateway, error) {
 	p, err := policy.NewMySQLReadPolicy()
 	if err != nil {
 		return nil, err
 	}
-	return &Gateway{store: s, mysql: mysql, mongo: mongo, sessions: sessions, policy: p, limits: source.DefaultLimits}, nil
+	return &Gateway{store: s, mysql: mysql, mongo: mongo, qdrant: qdrant, sessions: sessions, policy: p, limits: source.DefaultLimits}, nil
 }
 
 // resolve finds the source inside the environment. An unknown environment or a source outside it is

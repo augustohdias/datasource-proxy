@@ -44,7 +44,7 @@ func (g *Gateway) mongoRead(ctx context.Context, envName, sourceName, coll strin
 	return p, src, c, nil
 }
 
-func (g *Gateway) mongoLimits(maxRows int) source.Limits {
+func (g *Gateway) readLimits(maxRows int) source.Limits {
 	limits := g.limits
 	if maxRows > 0 && maxRows < limits.MaxRows {
 		limits.MaxRows = maxRows
@@ -93,7 +93,7 @@ func (g *Gateway) MongoFind(ctx context.Context, envName, sourceName, coll, filt
 	if skip < 0 {
 		return nil, &policy.Denied{Reason: "skip must not be negative"}
 	}
-	return g.mongo.Find(ctx, c, coll, f, proj, s, int64(skip), g.mongoLimits(maxRows))
+	return g.mongo.Find(ctx, c, coll, f, proj, s, int64(skip), g.readLimits(maxRows))
 }
 
 // MongoAggregate runs one read-only pipeline.
@@ -115,7 +115,7 @@ func (g *Gateway) MongoAggregate(ctx context.Context, envName, sourceName, coll,
 	if err := p.CheckPipeline(pl); err != nil {
 		return nil, err
 	}
-	return g.mongo.Aggregate(ctx, c, coll, pl, g.mongoLimits(maxRows))
+	return g.mongo.Aggregate(ctx, c, coll, pl, g.readLimits(maxRows))
 }
 
 // MongoCount counts the documents that match a filter.
@@ -202,7 +202,7 @@ func (g *Gateway) MongoDescribeCollection(ctx context.Context, envName, sourceNa
 	if err != nil {
 		return nil, err
 	}
-	docs, err := g.mongo.Aggregate(ctx, c, coll, bson.A{bson.D{{Key: "$sample", Value: bson.D{{Key: "size", Value: SampleSize}}}}}, g.mongoLimits(SampleSize))
+	docs, err := g.mongo.Aggregate(ctx, c, coll, bson.A{bson.D{{Key: "$sample", Value: bson.D{{Key: "size", Value: SampleSize}}}}}, g.readLimits(SampleSize))
 	if err != nil {
 		return nil, err
 	}

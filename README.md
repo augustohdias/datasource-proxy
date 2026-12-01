@@ -1,6 +1,6 @@
 # datasource-proxy
 
-Proxy MCP local entre a LLM e os seus bancos (MySQL e MongoDB; Qdrant na próxima fase).
+Proxy MCP local entre a LLM e os seus bancos (MySQL, MongoDB e Qdrant).
 A LLM nunca vê host, usuário ou senha: ela pede por **ambiente** e **fonte**, e o proxy decide.
 
 ## Regras de segurança
@@ -22,6 +22,12 @@ A LLM nunca vê host, usuário ou senha: ela pede por **ambiente** e **fonte**, 
   - Negados: `$where`, `$function`, `$accumulator`, `$out`, `$merge`, `$documents` e os estágios de introspecção do servidor (`$currentOp`, `$collStats`, `$indexStats`, ...).
   - `$lookup`, `$graphLookup` e `$unionWith` só alcançam coleções do escopo, inclusive dentro de `$facet` e de sub-pipelines. Coleções `system.*` nunca, nem com `*`.
   - Limites: 1000 documentos, 1 MB e 30 s. O proxy acrescenta um `$limit` ao fim de cada pipeline.
+- Qdrant em modo leitura:
+  - Filtros no formato do próprio Qdrant, em JSON. Cada chave passa por uma lista do que é permitido (`must`, `should`, `must_not`, `min_should`, `match`, `range`, `geo_*`, `has_id`, `nested`, ...). O que não está na lista é negado.
+  - Busca por vetor ou pelo vetor de um ponto guardado (`qdrant_query`), paginação (`qdrant_scroll`) e contagem exata (`qdrant_count`).
+  - Nomes de coleção só com letras, números, `_`, `-` e `.`, porque entram no caminho da URL.
+  - A API key nunca segue um redirecionamento.
+  - Limites: 1000 pontos, 1 MB e 30 s.
 - Log de auditoria só de inclusão, com cada chamada, permitida ou negada. Cada escrita registra a sessão de 2FA que a autorizou.
 
 ## Escrita com 2FA
@@ -47,6 +53,11 @@ A LLM nunca vê host, usuário ou senha: ela pede por **ambiente** e **fonte**, 
   - Update só com operadores de campo (`$set`, `$unset`, `$inc`, `$mul`, `$min`, `$max`, `$rename`, `$currentDate`, `$push`, `$addToSet`, `$pull`, `$pullAll`, `$pop`). Substituição de documento, update com pipeline e upsert são negados.
   - Insert aceita no máximo o limite do ambiente em documentos por chamada. Campos começando com `$` são negados.
   - Limite sem transação: o proxy busca os `_id` que o filtro alcança, até o limite mais um. Se passar do limite, nada é escrito. Se não passar, a escrita usa o filtro **e** a lista de `_id`, então nunca toca mais documentos que o limite, mesmo que outros passem a casar com o filtro no meio do caminho.
+
+- Regras da escrita no Qdrant (`qdrant_upsert`, `qdrant_set_payload`, `qdrant_delete`):
+  - Upsert aceita no máximo o limite do ambiente em pontos por chamada. Um ponto com id existente é substituído. O log guarda só os ids, sem vetores nem payload.
+  - Set payload e delete precisam de filtro com pelo menos uma condição. Para apagar por id, use `{"must": [{"has_id": [1, 2]}]}`.
+  - O limite funciona como no MongoDB: o proxy busca os ids, nega se passar do limite e escreve com o filtro **e** `has_id`.
 
 ## Skills em markdown
 
@@ -99,6 +110,7 @@ Abra http://127.0.0.1:7878. Na primeira vez você cria a senha de administrador.
 ## Uso
 
 1. **Conexões:** cadastre host, porta, usuário, banco e senha. Use "Testar conexão" para conferir.
+   - Qdrant: a senha é a API key. Prefira uma key só de leitura (`read_only_api_key`) para ambientes sem escrita.
    - MongoDB: porta 0 usa `mongodb+srv` (Atlas). O campo Opções aceita uma lista fechada de opções da URI, como `authSource=admin&replicaSet=rs0`. A senha nunca entra na URI.
 2. **Ambientes:** dê um nome (ex.: `prod`), marque as conexões e liste as tabelas liberadas, uma por linha:
    ```
@@ -112,5 +124,4 @@ Prefira cadastrar um usuário de banco só de leitura. O proxy já barra escrita
 
 ## Próximas fases
 
-4. Qdrant.
 5. Mascaramento de colunas sensíveis.

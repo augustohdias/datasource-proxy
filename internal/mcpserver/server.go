@@ -24,7 +24,9 @@ is denied for lack of an unlock, ask the user to run "! dsp unlock <environment>
 Never ask the user for a 2FA code and never type one.
 MongoDB tools take filters, projections, sorts, pipelines and documents as Extended JSON text, for example
 {"_id": {"$oid": "..."}} or {"createdAt": {"$gte": {"$date": "2026-01-01T00:00:00Z"}}}. Operators and
-stages outside a safe allow list ($where, $function, $out, $merge, ...) are denied.`
+stages outside a safe allow list ($where, $function, $out, $merge, ...) are denied.
+Qdrant tools take filters, payloads and points as JSON text in Qdrant's own format, for example
+{"must": [{"key": "country", "match": {"value": "BR"}}]}. Point ids are unsigned integers or UUIDs.`
 
 type sourceInput struct {
 	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
@@ -116,6 +118,72 @@ type deleteInput struct {
 	Filter      string `json:"filter" jsonschema:"non-empty query filter as an Extended JSON object"`
 }
 
+type qdrantReadInput struct {
+	Filter         string   `json:"filter,omitempty" jsonschema:"optional Qdrant filter as a JSON object"`
+	PayloadFields  []string `json:"payload_fields,omitempty" jsonschema:"optional payload fields to return; empty returns the whole payload"`
+	ExcludePayload bool     `json:"exclude_payload,omitempty" jsonschema:"return no payload at all"`
+	WithVector     bool     `json:"with_vector,omitempty" jsonschema:"also return the vectors (large)"`
+	MaxRows        int      `json:"max_rows,omitempty" jsonschema:"optional cap on returned points (server cap is 1000)"`
+}
+
+func (in qdrantReadInput) options() gateway.QdrantReadOptions {
+	return gateway.QdrantReadOptions{Filter: in.Filter, PayloadFields: in.PayloadFields, NoPayload: in.ExcludePayload, WithVector: in.WithVector, MaxRows: in.MaxRows}
+}
+
+type qdrantCollectionInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"Qdrant source name inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+}
+
+type qdrantScrollInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"Qdrant source name inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+	Offset      string `json:"offset,omitempty" jsonschema:"next_offset of the previous page"`
+	qdrantReadInput
+}
+
+type qdrantQueryInput struct {
+	Environment    string    `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source         string    `json:"source" jsonschema:"Qdrant source name inside the environment"`
+	Collection     string    `json:"collection" jsonschema:"collection in the environment scope"`
+	Vector         []float64 `json:"vector,omitempty" jsonschema:"query vector; give this or point_id"`
+	PointID        string    `json:"point_id,omitempty" jsonschema:"id of a stored point whose vector is the query; give this or vector"`
+	Using          string    `json:"using,omitempty" jsonschema:"named vector to search, when the collection has several"`
+	ScoreThreshold float64   `json:"score_threshold,omitempty" jsonschema:"optional minimum score"`
+	qdrantReadInput
+}
+
+type qdrantCountInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"Qdrant source name inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+	Filter      string `json:"filter,omitempty" jsonschema:"optional Qdrant filter as a JSON object"`
+}
+
+type qdrantUpsertInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"Qdrant source in write mode inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+	Points      string `json:"points" jsonschema:"JSON array of points {id, vector, payload}, at most the environment cap"`
+}
+
+type qdrantSetPayloadInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"Qdrant source in write mode inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+	Filter      string `json:"filter" jsonschema:"Qdrant filter with at least one condition, as a JSON object"`
+	Payload     string `json:"payload" jsonschema:"payload fields to set, as a JSON object"`
+}
+
+type qdrantDeleteInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"Qdrant source in write mode inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+	Filter      string `json:"filter" jsonschema:"Qdrant filter with at least one condition, as a JSON object; use has_id to delete by id"`
+}
+
 type countOutput struct {
 	Count int64 `json:"count"`
 }
@@ -188,7 +256,61 @@ func NewServer(g *gateway.Gateway, version string) *mcp.Server {
 		})
 
 	addMongoTools(s, g)
+	addQdrantTools(s, g)
 	return s
+}
+
+func addQdrantTools(s *mcp.Server, g *gateway.Gateway) {
+	mcp.AddTool(s, &mcp.Tool{Name: "qdrant_list_collections", Description: "List the collections a Qdrant source exposes in the environment."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in sourceInput) (*mcp.CallToolResult, collectionsOutput, error) {
+			names, err := g.QdrantListCollections(ctx, in.Environment, in.Source)
+			if names == nil {
+				names = []string{}
+			}
+			return nil, collectionsOutput{Collections: names}, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "qdrant_describe_collection", Description: "Show one collection in scope: point count, vector configuration (names, sizes, distance) and payload indexes."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in qdrantCollectionInput) (*mcp.CallToolResult, map[string]any, error) {
+			info, err := g.QdrantDescribeCollection(ctx, in.Environment, in.Source, in.Collection)
+			return nil, info, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "qdrant_scroll", Description: "Page through the points of a collection in scope that match a filter. Pass next_offset back as offset for the next page. Capped at 1000 points and 1 MB."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in qdrantScrollInput) (*mcp.CallToolResult, *source.Points, error) {
+			res, err := g.QdrantScroll(ctx, in.Environment, in.Source, in.Collection, in.Offset, in.options())
+			return nil, res, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "qdrant_query", Description: "Find the nearest points to a vector, or to a stored point, in a collection in scope, with an optional filter. Capped at 1000 points and 1 MB."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in qdrantQueryInput) (*mcp.CallToolResult, *source.Points, error) {
+			res, err := g.QdrantQuery(ctx, in.Environment, in.Source, in.Collection, in.Vector, in.PointID, in.Using, in.ScoreThreshold, in.options())
+			return nil, res, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "qdrant_count", Description: "Count the points of a collection in scope that match a filter, exactly."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in qdrantCountInput) (*mcp.CallToolResult, countOutput, error) {
+			n, err := g.QdrantCount(ctx, in.Environment, in.Source, in.Collection, in.Filter)
+			return nil, countOutput{Count: n}, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "qdrant_upsert", Description: "Write points into a collection of a Qdrant source in write mode; a point with an existing id is replaced. Needs the environment unlocked by the user's 2FA (one hour); at most the environment's cap of points per call."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in qdrantUpsertInput) (*mcp.CallToolResult, executeOutput, error) {
+			n, err := g.QdrantUpsert(ctx, in.Environment, in.Source, in.Collection, in.Points)
+			return nil, executeOutput{AffectedRows: n}, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "qdrant_set_payload", Description: "Set payload fields on the points a filter matches, on a source in write mode. Needs the 2FA unlock. If the filter matches more points than the environment's cap, nothing is written."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in qdrantSetPayloadInput) (*mcp.CallToolResult, executeOutput, error) {
+			n, err := g.QdrantSetPayload(ctx, in.Environment, in.Source, in.Collection, in.Filter, in.Payload)
+			return nil, executeOutput{AffectedRows: n}, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "qdrant_delete", Description: "Delete the points a filter matches, on a source in write mode. Needs the 2FA unlock. If the filter matches more points than the environment's cap, nothing is deleted."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in qdrantDeleteInput) (*mcp.CallToolResult, executeOutput, error) {
+			n, err := g.QdrantDelete(ctx, in.Environment, in.Source, in.Collection, in.Filter)
+			return nil, executeOutput{AffectedRows: n}, err
+		})
 }
 
 func addMongoTools(s *mcp.Server, g *gateway.Gateway) {

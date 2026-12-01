@@ -121,7 +121,8 @@ func serve(args []string) error {
 	sessions := unlock.New(st)
 	mysqlPool := source.NewMySQLPool(st)
 	mongoPool := source.NewMongoPool(st)
-	gw, err := gateway.New(st, mysqlPool, mongoPool, sessions)
+	qdrantPool := source.NewQdrantPool(st)
+	gw, err := gateway.New(st, mysqlPool, mongoPool, qdrantPool, sessions)
 	if err != nil {
 		return err
 	}
@@ -131,6 +132,7 @@ func serve(args []string) error {
 		ConnectionChanged: func(id int64) {
 			mysqlPool.Forget(id)
 			mongoPool.Forget(id)
+			qdrantPool.Forget(id)
 		},
 		TestConnection: func(ctx context.Context, c store.Connection) error {
 			switch c.Kind {
@@ -140,8 +142,11 @@ func serve(args []string) error {
 			case store.KindMongoDB:
 				mongoPool.Forget(c.ID)
 				return mongoPool.Ping(ctx, c)
+			case store.KindQdrant:
+				qdrantPool.Forget(c.ID)
+				return qdrantPool.Ping(ctx, c)
 			}
-			return errors.New("teste ainda não disponível para Qdrant")
+			return errors.New("tipo de conexão desconhecido")
 		},
 		MCPToken: token.get,
 		MCPURL:   mcpURL,

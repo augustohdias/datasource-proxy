@@ -54,7 +54,7 @@ func newTestEndpoint(t *testing.T) *httptest.Server {
 	_, err = st.SaveEnvironment(context.Background(), store.Environment{Name: "prod", Sources: []store.EnvSource{{ConnectionID: connID, Mode: store.ModeRead, Objects: []store.EnvObject{{Name: "campaigns"}}}}})
 	require.NoError(t, err)
 
-	gw, err := gateway.New(st, noMySQL{}, nil, noSessions{})
+	gw, err := gateway.New(st, noMySQL{}, nil, nil, noSessions{})
 	require.NoError(t, err)
 	srv := httptest.NewServer(Handler(NewServer(gw, "test"), func() string { return "right-token" }))
 	t.Cleanup(srv.Close)
@@ -93,7 +93,8 @@ func TestServer_ListsToolsAndDeniesAWrite(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	assert.ElementsMatch(t, []string{"list_environments", "describe_environment", "mysql_list_tables", "mysql_describe_table", "mysql_query", "mysql_execute", "read_skill",
-		"mongodb_list_collections", "mongodb_describe_collection", "mongodb_find", "mongodb_aggregate", "mongodb_count", "mongodb_insert", "mongodb_update", "mongodb_delete"}, names)
+		"mongodb_list_collections", "mongodb_describe_collection", "mongodb_find", "mongodb_aggregate", "mongodb_count", "mongodb_insert", "mongodb_update", "mongodb_delete",
+		"qdrant_list_collections", "qdrant_describe_collection", "qdrant_scroll", "qdrant_query", "qdrant_count", "qdrant_upsert", "qdrant_set_payload", "qdrant_delete"}, names)
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "mysql_query", Arguments: map[string]any{
 		"environment": "prod", "source": "appdb", "sql": "DELETE FROM campaigns",

@@ -1,0 +1,7 @@
+{{define "audit.html"}}{{template "head" .}}{{template "nav"}}<main>
+<div class="card"><h1>Auditoria</h1><p class="muted">Últimas 300 chamadas. O log só aceita inclusão.</p>
+<table><tr><th>Quando</th><th>Ambiente / fonte</th><th>Ferramenta</th><th>Decisão</th><th>Comando</th></tr>
+{{range .Data}}<tr><td><small>{{.At.Local.Format "02/01 15:04:05"}}</small></td><td>{{.Environment}}<br><small>{{.Source}}</small></td><td>{{.Tool}}</td>
+<td><span class="tag {{.Decision}}">{{.Decision}}</span><br><small>{{.Reason}}</small>{{if eq .Decision "allow"}}<br><small>{{.Rows}} linha(s) · {{.DurationMS}} ms</small>{{end}}</td>
+<td><pre>{{.Statement}}</pre></td></tr>{{else}}<tr><td colspan="5" class="muted">Nada ainda.</td></tr>{{end}}</table></div>
+{{template "foot"}}{{end}}

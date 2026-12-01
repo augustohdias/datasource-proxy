@@ -1,0 +1,148 @@
+// Package policy decides, before anything reaches a datasource, whether a request is allowed. Every
+// check is deny by default: what the policy cannot prove safe is refused.
+package policy
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"vitess.io/vitess/go/vt/sqlparser"
+)
+
+// Scope lists the objects (tables, collections) an environment exposes on one source. The wildcard
+// "*" exposes every object of the source's default database; an empty scope exposes nothing.
+type Scope struct {
+	Objects  map[string]bool
+	Database string
+}
+
+// NewScope builds a scope from the configured object names, case-insensitive.
+func NewScope(database string, objects []string) Scope {
+	s := Scope{Objects: map[string]bool{}, Database: strings.ToLower(database)}
+	for _, o := range objects {
+		s.Objects[strings.ToLower(strings.TrimSpace(o))] = true
+	}
+	return s
+}
+
+func (s Scope) allows(object string) bool {
+	return s.Objects["*"] || s.Objects[strings.ToLower(object)]
+}
+
+// Denied is a refusal the caller can show as is: it never carries data or credentials.
+type Denied struct{ Reason string }
+
+func (d *Denied) Error() string { return "denied: " + d.Reason }
+
+func deny(format string, args ...any) error { return &Denied{Reason: fmt.Sprintf(format, args...)} }
+
+// IsDenied reports whether err is a policy refusal.
+func IsDenied(err error) bool {
+	var d *Denied
+	return errors.As(err, &d)
+}
+
+// sideEffectFunctions run something beyond reading rows: files, sleeping, locks, server state.
+var sideEffectFunctions = map[string]bool{
+	"load_file": true, "sleep": true, "benchmark": true,
+	"get_lock": true, "release_lock": true, "release_all_locks": true, "is_free_lock": true, "is_used_lock": true,
+	"master_pos_wait": true, "source_pos_wait": true, "wait_for_executed_gtid_set": true, "wait_until_sql_thread_after_gtids": true,
+	"sys_exec": true, "sys_eval": true,
+}
+
+// MySQLReadPolicy checks one SQL text for a read-only session.
+type MySQLReadPolicy struct {
+	parser *sqlparser.Parser
+}
+
+func NewMySQLReadPolicy() (*MySQLReadPolicy, error) {
+	p, err := sqlparser.New(sqlparser.Options{MySQLServerVersion: "8.0.40"})
+	if err != nil {
+		return nil, err
+	}
+	return &MySQLReadPolicy{parser: p}, nil
+}
+
+// Check accepts exactly one SELECT (or UNION of SELECTs) whose every table is in scope, with no
+// INTO, no locking clause and no side effect function. Anything else is denied.
+func (p *MySQLReadPolicy) Check(sql string, scope Scope) error {
+	pieces, err := p.parser.SplitStatementToPieces(sql)
+	if err != nil {
+		return deny("could not split the statement: %v", err)
+	}
+	if len(pieces) != 1 {
+		return deny("exactly one statement per call, got %d", len(pieces))
+	}
+
+	stmt, err := p.parser.Parse(pieces[0])
+	if err != nil {
+		return deny("could not parse the statement: %v", err)
+	}
+
+	switch stmt.(type) {
+	case *sqlparser.Select, *sqlparser.Union:
+	default:
+		return deny("only SELECT is allowed in a read session, got %T", stmt)
+	}
+
+	ctes := map[string]bool{}
+	var violation error
+	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+		switch n := node.(type) {
+		case *sqlparser.CommonTableExpr:
+			ctes[strings.ToLower(n.ID.String())] = true
+		case *sqlparser.Select:
+			if n.Into != nil {
+				violation = deny("SELECT ... INTO is not allowed")
+			} else if n.Lock != sqlparser.NoLock {
+				violation = deny("locking reads are not allowed")
+			}
+		case *sqlparser.Union:
+			if n.Into != nil {
+				violation = deny("SELECT ... INTO is not allowed")
+			} else if n.Lock != sqlparser.NoLock {
+				violation = deny("locking reads are not allowed")
+			}
+		case *sqlparser.LockingFunc:
+			violation = deny("lock functions are not allowed")
+		case *sqlparser.FuncExpr:
+			if name := n.Name.Lowered(); sideEffectFunctions[name] {
+				violation = deny("function %s is not allowed", name)
+			}
+		}
+		return violation == nil, nil
+	}, stmt)
+	if violation != nil {
+		return violation
+	}
+
+	// Collect the tables after the CTEs are known, so a CTE name is not mistaken for a table.
+	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+		switch node.(type) {
+		// A column or star qualifier names a table alias, not a table: it was already checked in FROM.
+		case *sqlparser.ColName, *sqlparser.StarExpr:
+			return false, nil
+		}
+		t, ok := node.(sqlparser.TableName)
+		if !ok || t.Name.IsEmpty() {
+			return true, nil
+		}
+		name := strings.ToLower(t.Name.String())
+		qualifier := strings.ToLower(t.Qualifier.String())
+		// dual is MySQL's empty table, which the parser adds to a SELECT without FROM.
+		if qualifier == "" && (ctes[name] || name == "dual") {
+			return true, nil
+		}
+		if qualifier != "" && qualifier != scope.Database {
+			violation = deny("database %s is outside the source", qualifier)
+			return false, nil
+		}
+		if !scope.allows(name) {
+			violation = deny("table %s is outside the environment scope", name)
+			return false, nil
+		}
+		return true, nil
+	}, stmt)
+	return violation
+}

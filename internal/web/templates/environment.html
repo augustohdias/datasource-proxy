@@ -1,0 +1,19 @@
+{{define "environment.html"}}{{template "head" .}}{{template "nav"}}<main>
+{{template "messages" .}}
+{{with .Data}}{{$env := .Environment}}<div class="card"><h1>{{if $env.ID}}Ambiente {{$env.Name}}{{else}}Novo ambiente{{end}}</h1>
+<form method="post" action="/environments"><input type="hidden" name="id" value="{{$env.ID}}">
+<label>Nome</label><input name="name" value="{{$env.Name}}" required>
+<label>Descrição <small>(a LLM vê este texto)</small></label><input name="description" value="{{$env.Description}}">
+<h2 style="margin-top:20px">Fontes</h2>
+<p class="muted">Marque as conexões deste ambiente. Em cada uma, liste uma tabela ou coleção por linha, no formato <code>nome: como usar</code>. Use <code>*</code> para liberar todas. Sem nenhuma linha, nada é liberado.</p>
+{{range .Connections}}<fieldset><legend><label style="display:inline;margin:0"><input type="checkbox" name="source" value="{{.ID}}" style="width:auto" {{if hasSource $env .ID}}checked{{end}}> {{.Name}} <small>({{.Kind}}{{if .Database}} · {{.Database}}{{end}})</small></label></legend>
+<label>Modo</label><select name="mode_{{.ID}}">
+<option value="read" {{if eq (sourceMode $env .ID) "read"}}selected{{end}}>Somente leitura</option>
+<option value="write" disabled>Leitura e escrita com 2FA (fase 2)</option></select>
+<label>Tabelas ou coleções liberadas</label>
+<textarea name="objects_{{.ID}}" placeholder="campaigns: uma linha por campanha; brand_id liga em brands&#10;creator_groups: grupos de criadores de cada campanha">{{sourceObjs $env .ID}}</textarea>
+</fieldset>{{else}}<p class="muted">Crie uma conexão antes.</p>{{end}}
+<div class="actions"><button>Salvar</button></div></form>
+{{if $env.ID}}<div class="actions"><form class="inline" method="post" action="/environments/{{$env.ID}}/delete"><button class="danger">Remover ambiente</button></form></div>{{end}}
+</div>{{end}}
+{{template "foot"}}{{end}}

@@ -1,0 +1,12 @@
+[Unit]
+Description=datasource-proxy (MCP + admin UI on localhost)
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/dsp serve --listen 127.0.0.1:7878
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

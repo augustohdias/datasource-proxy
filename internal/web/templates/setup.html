@@ -1,0 +1,9 @@
+{{define "setup.html"}}{{template "head" .}}<main>
+<div class="card"><h1>Configuração inicial</h1>
+<p class="muted">Crie a senha de administrador desta interface. Ela fica só nesta máquina, com hash bcrypt.</p>
+{{template "messages" .}}
+<form method="post" action="/setup">
+<label>Senha (mínimo 12 caracteres)</label><input type="password" name="password" autocomplete="new-password" required>
+<label>Confirme a senha</label><input type="password" name="confirm" autocomplete="new-password" required>
+<div class="actions"><button>Criar</button></div></form></div>
+{{template "foot"}}{{end}}

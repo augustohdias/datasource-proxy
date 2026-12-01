@@ -1,0 +1,25 @@
+{{define "connection.html"}}{{template "head" .}}{{template "nav"}}<main>
+{{template "messages" .}}
+{{with .Data}}<div class="card"><h1>{{if .ID}}Conexão {{.Name}}{{else}}Nova conexão{{end}}</h1>
+<form method="post" action="/connections"><input type="hidden" name="id" value="{{.ID}}">
+<div class="row"><div><label>Nome</label><input name="name" value="{{.Name}}" required></div>
+<div><label>Tipo</label><select name="kind">
+<option value="mysql" {{if eq .Kind "mysql"}}selected{{end}}>MySQL</option>
+<option value="mongodb" {{if eq .Kind "mongodb"}}selected{{end}}>MongoDB (fase 3)</option>
+<option value="qdrant" {{if eq .Kind "qdrant"}}selected{{end}}>Qdrant (fase 4)</option></select></div></div>
+<div class="row"><div><label>Host</label><input name="host" value="{{.Host}}" required></div>
+<div><label>Porta</label><input name="port" type="number" value="{{.Port}}" required></div></div>
+<div class="row"><div><label>Usuário</label><input name="username" value="{{.Username}}" autocomplete="off"></div>
+<div><label>Banco</label><input name="database" value="{{.Database}}"></div></div>
+<label>Senha</label><input type="password" name="password" autocomplete="new-password" placeholder="{{if .HasSecret}}guardada — deixe vazio para manter{{else}}nenhuma guardada{{end}}">
+<small>A senha é criptografada com a chave do keyring do sistema e nunca volta para esta tela nem para a LLM.</small>
+<label>TLS</label><select name="tls">
+<option value="verify" {{if eq .TLS "verify"}}selected{{end}}>Verificar certificado</option>
+<option value="skip-verify" {{if eq .TLS "skip-verify"}}selected{{end}}>Criptografar sem verificar o certificado</option>
+<option value="off" {{if eq .TLS "off"}}selected{{end}}>Sem TLS</option></select>
+<div class="actions"><button>Salvar</button></div></form>
+{{if .ID}}<div class="actions">
+<form class="inline" method="post" action="/connections/{{.ID}}/test"><button class="secondary">Testar conexão</button></form>
+<form class="inline" method="post" action="/connections/{{.ID}}/delete"><button class="danger">Remover</button></form></div>{{end}}
+</div>{{end}}
+{{template "foot"}}{{end}}

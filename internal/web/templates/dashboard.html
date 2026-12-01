@@ -1,0 +1,20 @@
+{{define "dashboard.html"}}{{template "head" .}}{{template "nav"}}<main>
+{{template "messages" .}}
+<div class="card"><h2>Conexões</h2>
+{{with .Data}}{{if .Connections}}<table><tr><th>Nome</th><th>Tipo</th><th>Endereço</th><th>Banco</th><th>Senha</th></tr>
+{{range .Connections}}<tr><td><a href="/connections/{{.ID}}">{{.Name}}</a></td><td>{{.Kind}}</td><td>{{.Host}}:{{.Port}}</td><td>{{.Database}}</td><td>{{if .HasSecret}}guardada{{else}}<span class="muted">nenhuma</span>{{end}}</td></tr>{{end}}
+</table>{{else}}<p class="muted">Nenhuma conexão ainda.</p>{{end}}{{end}}
+<div class="actions"><a class="btn" href="/connections/new">Nova conexão</a></div></div>
+
+<div class="card"><h2>Ambientes</h2>
+{{with .Data}}{{if .Environments}}<table><tr><th>Nome</th><th>Fontes</th></tr>
+{{range .Environments}}<tr><td><a href="/environments/{{.ID}}">{{.Name}}</a><br><small>{{.Description}}</small></td>
+<td>{{range .Sources}}{{.Connection}} <span class="tag">{{.Mode}}</span> <small>{{len .Objects}} objeto(s)</small><br>{{else}}<span class="muted">nenhuma</span>{{end}}</td></tr>{{end}}
+</table>{{else}}<p class="muted">Nenhum ambiente ainda. Sem ambiente, a LLM não acessa nada.</p>{{end}}{{end}}
+<div class="actions"><a class="btn" href="/environments/new">Novo ambiente</a></div></div>
+
+<div class="card"><h2>Conectar ao Claude Code</h2>
+<p class="muted">Rode uma vez no terminal. O token autentica o Claude Code neste proxy; ele não dá acesso a nenhuma senha.</p>
+{{with .Data}}<pre>claude mcp add --scope user --transport http datasource-proxy {{.MCPURL}} --header "Authorization: Bearer {{.MCPToken}}"</pre>{{end}}
+</div>
+{{template "foot"}}{{end}}

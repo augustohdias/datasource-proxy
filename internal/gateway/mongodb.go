@@ -93,6 +93,23 @@ func (g *Gateway) MongoFind(ctx context.Context, envName, sourceName, coll, filt
 	if skip < 0 {
 		return nil, &policy.Denied{Reason: "skip must not be negative"}
 	}
+	if p.Protects(coll) {
+		// Run as a pipeline that hides the protected fields before the filter sees the documents.
+		pl := bson.A{bson.D{{Key: "$match", Value: f}}}
+		if len(s) > 0 {
+			pl = append(pl, bson.D{{Key: "$sort", Value: s}})
+		}
+		if skip > 0 {
+			pl = append(pl, bson.D{{Key: "$skip", Value: skip}})
+		}
+		if len(proj) > 0 {
+			pl = append(pl, bson.D{{Key: "$project", Value: proj}})
+		}
+		if pl, err = p.Hide(coll, pl); err != nil {
+			return nil, err
+		}
+		return g.mongo.Aggregate(ctx, c, coll, pl, g.readLimits(maxRows))
+	}
 	return g.mongo.Find(ctx, c, coll, f, proj, s, int64(skip), g.readLimits(maxRows))
 }
 
@@ -115,6 +132,9 @@ func (g *Gateway) MongoAggregate(ctx context.Context, envName, sourceName, coll,
 	if err := p.CheckPipeline(pl); err != nil {
 		return nil, err
 	}
+	if pl, err = p.Hide(coll, pl); err != nil {
+		return nil, err
+	}
 	return g.mongo.Aggregate(ctx, c, coll, pl, g.readLimits(maxRows))
 }
 
@@ -134,6 +154,18 @@ func (g *Gateway) MongoCount(ctx context.Context, envName, sourceName, coll, fil
 	}
 	if err := p.CheckFilter(f); err != nil {
 		return 0, err
+	}
+	if p.Protects(coll) {
+		pl, err := p.Hide(coll, bson.A{bson.D{{Key: "$match", Value: f}}, bson.D{{Key: "$count", Value: "n"}}})
+		if err != nil {
+			return 0, err
+		}
+		docs, err := g.mongo.Aggregate(ctx, c, coll, pl, g.limits)
+		if err != nil || len(docs.Documents) == 0 {
+			return 0, err
+		}
+		n, _ := docs.Documents[0].(map[string]any)["n"].(float64)
+		return int64(n), nil
 	}
 	return g.mongo.Count(ctx, c, coll, f, g.limits.Timeout)
 }
@@ -198,11 +230,15 @@ func (g *Gateway) MongoDescribeCollection(ctx context.Context, envName, sourceNa
 		g.audit(ctx, envName, sourceName, "mongodb_describe_collection", statement, started, n, err)
 	}()
 
-	_, _, c, err := g.mongoRead(ctx, envName, sourceName, coll)
+	p, _, c, err := g.mongoRead(ctx, envName, sourceName, coll)
 	if err != nil {
 		return nil, err
 	}
-	docs, err := g.mongo.Aggregate(ctx, c, coll, bson.A{bson.D{{Key: "$sample", Value: bson.D{{Key: "size", Value: SampleSize}}}}}, g.readLimits(SampleSize))
+	pl, err := p.Hide(coll, bson.A{bson.D{{Key: "$sample", Value: bson.D{{Key: "size", Value: SampleSize}}}}})
+	if err != nil {
+		return nil, err
+	}
+	docs, err := g.mongo.Aggregate(ctx, c, coll, pl, g.readLimits(SampleSize))
 	if err != nil {
 		return nil, err
 	}
@@ -381,6 +417,9 @@ func (g *Gateway) MongoUpdate(ctx context.Context, envName, sourceName, coll, fi
 	if err := p.CheckUpdate(u); err != nil {
 		return 0, err
 	}
+	if err := p.CheckWriteReferences(coll, f, u); err != nil {
+		return 0, err
+	}
 	affected, err = g.mongo.UpdateBounded(ctx, c, coll, f, u, max, g.limits.Timeout)
 	return affected, capDenial(err)
 }
@@ -403,6 +442,9 @@ func (g *Gateway) MongoDelete(ctx context.Context, envName, sourceName, coll, fi
 		return 0, err
 	}
 	if err := p.CheckWriteFilter(f); err != nil {
+		return 0, err
+	}
+	if err := p.CheckWriteReferences(coll, f); err != nil {
 		return 0, err
 	}
 	affected, err = g.mongo.DeleteBounded(ctx, c, coll, f, max, g.limits.Timeout)

@@ -92,7 +92,7 @@ func TestQdrantPool_AgainstAServer(t *testing.T) {
 
 	even := map[string]any{"must": []any{map[string]any{"key": "even", "match": map[string]any{"value": true}}}}
 	limits := Limits{MaxRows: 3, MaxBytes: 1 << 20, Timeout: 10 * time.Second}
-	page, err := p.Scroll(ctx, c, coll, QdrantScroll{Filter: even, PayloadFields: []string{"n"}}, limits)
+	page, err := p.Scroll(ctx, c, coll, QdrantScroll{Filter: even, WithPayload: []string{"n"}}, limits)
 	require.NoError(t, err)
 	assert.Len(t, page.Points, 3)
 	assert.NotNil(t, page.NextOffset)

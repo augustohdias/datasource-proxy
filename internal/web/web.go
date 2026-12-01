@@ -58,10 +58,11 @@ type Server struct {
 
 func New(s *store.Store, u *unlock.Manager, hooks Hooks) (*Server, error) {
 	tmpl, err := template.New("").Funcs(template.FuncMap{
-		"objectsText": objectsText,
-		"hasSource":   hasSource,
-		"sourceMode":  sourceMode,
-		"sourceObjs":  sourceObjects,
+		"objectsText":     objectsText,
+		"hasSource":       hasSource,
+		"sourceMode":      sourceMode,
+		"sourceObjs":      sourceObjects,
+		"sourceProtected": sourceProtected,
 	}).ParseFS(templatesFS, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -428,6 +429,7 @@ func (s *Server) saveEnvironment(w http.ResponseWriter, r *http.Request) {
 			ConnectionID: connID,
 			Mode:         store.Mode(r.FormValue("mode_" + key)),
 			Objects:      parseObjects(r.FormValue("objects_" + key)),
+			Protected:    parseLines(r.FormValue("protected_" + key)),
 		})
 	}
 	saved, err := s.store.SaveEnvironment(r.Context(), env)
@@ -465,6 +467,26 @@ func parseObjects(text string) []store.EnvObject {
 		out = append(out, store.EnvObject{Name: name, Description: strings.TrimSpace(desc)})
 	}
 	return out
+}
+
+// parseLines reads one value per line, blank lines and repeats skipped.
+func parseLines(text string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.ToLower(strings.TrimSpace(line))
+		if line == "" || seen[line] {
+			continue
+		}
+		seen[line] = true
+		out = append(out, line)
+	}
+	return out
+}
+
+func sourceProtected(e store.Environment, connID int64) string {
+	s, _ := findSource(e, connID)
+	return strings.Join(s.Protected, "\n")
 }
 
 func objectsText(objs []store.EnvObject) string {

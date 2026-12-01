@@ -14,6 +14,9 @@
 <option value="write" {{if eq (sourceMode $env .ID) "write"}}selected{{end}}>Leitura e escrita (exige liberação com 2FA)</option></select>
 <label>Tabelas ou coleções liberadas</label>
 <textarea name="objects_{{.ID}}" placeholder="campaigns: uma linha por campanha; brand_id liga em brands&#10;creator_groups: grupos de criadores de cada campanha">{{sourceObjs $env .ID}}</textarea>
+<label>Campos protegidos <small>(um por linha: tabela.coluna, coleção.campo.subcampo ou *.campo)</small></label>
+<textarea name="protected_{{.ID}}" placeholder="creators.email&#10;*.cpf">{{sourceProtected $env .ID}}</textarea>
+<small>A LLM nunca lê nem filtra por esses campos. MySQL: qualquer uso da coluna e <code>SELECT *</code> na tabela são negados. MongoDB e Qdrant: o campo some dos resultados, e filtros de contagem e escrita sobre ele são negados.</small>
 </fieldset>{{else}}<p class="muted">Crie uma conexão antes.</p>{{end}}
 <div class="actions"><button>Salvar</button></div></form>
 {{if $env.ID}}<div class="actions"><form class="inline" method="post" action="/environments/{{$env.ID}}/delete"><button class="danger">Remover ambiente</button></form></div>{{end}}

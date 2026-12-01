@@ -73,7 +73,7 @@ func scopeOf(src store.EnvSource, c store.Connection) policy.Scope {
 	for _, o := range src.Objects {
 		names = append(names, o.Name)
 	}
-	return policy.NewScope(c.Database, names)
+	return policy.NewScope(c.Database, names).WithProtected(src.Protected)
 }
 
 func scopeOfSource(src store.EnvSource) policy.Scope {
@@ -241,6 +241,8 @@ type SourceView struct {
 	Kind    store.Kind   `json:"kind"`
 	Mode    store.Mode   `json:"mode"`
 	Objects []ObjectView `json:"objects"`
+	// Protected are fields the proxy hides and denies; never try to read or filter by them.
+	Protected []string `json:"protected,omitempty"`
 	// Skills names every object in scope that has a markdown guide; read it with read_skill.
 	Skills []string `json:"skills,omitempty"`
 }
@@ -283,7 +285,7 @@ func (g *Gateway) view(e store.Environment, all []skills.Skill) EnvironmentView 
 	for _, s := range e.Sources {
 		inScope := skillsInScope(all, e.Name, s)
 		has := map[string]bool{}
-		sv := SourceView{Name: s.Connection, Kind: s.Kind, Mode: s.Mode, Objects: []ObjectView{}}
+		sv := SourceView{Name: s.Connection, Kind: s.Kind, Mode: s.Mode, Objects: []ObjectView{}, Protected: s.Protected}
 		for _, sk := range inScope {
 			has[strings.ToLower(sk.Collection)] = true
 			sv.Skills = append(sv.Skills, sk.Collection)

@@ -36,11 +36,11 @@ func (e *ErrTooManyPoints) Error() string {
 
 // QdrantScroll is a scroll request the gateway built from checked parts.
 type QdrantScroll struct {
-	Filter        map[string]any
-	Offset        any
-	PayloadFields []string
-	NoPayload     bool
-	WithVector    bool
+	Filter map[string]any
+	Offset any
+	// WithPayload is Qdrant's with_payload: true, false, a field list or {"exclude": [...]}.
+	WithPayload any
+	WithVector  bool
 }
 
 // QdrantQuery is a nearest neighbour search by vector or by the vector of a stored point.
@@ -50,8 +50,7 @@ type QdrantQuery struct {
 	Using          string
 	Filter         map[string]any
 	ScoreThreshold float64
-	PayloadFields  []string
-	NoPayload      bool
+	WithPayload    any
 	WithVector     bool
 }
 
@@ -224,16 +223,6 @@ func (p *QdrantPool) CollectionInfo(ctx context.Context, c store.Connection, col
 	}, nil
 }
 
-func withPayload(fields []string, none bool) any {
-	if none {
-		return false
-	}
-	if len(fields) > 0 {
-		return fields
-	}
-	return true
-}
-
 // trim keeps the points within the limits.
 func trim(points []any, limits Limits) *Points {
 	out := &Points{Points: []any{}}
@@ -252,7 +241,7 @@ func trim(points []any, limits Limits) *Points {
 
 // Scroll pages through the points that match the filter.
 func (p *QdrantPool) Scroll(ctx context.Context, c store.Connection, coll string, req QdrantScroll, limits Limits) (*Points, error) {
-	body := map[string]any{"limit": limits.MaxRows, "with_payload": withPayload(req.PayloadFields, req.NoPayload), "with_vector": req.WithVector}
+	body := map[string]any{"limit": limits.MaxRows, "with_payload": req.WithPayload, "with_vector": req.WithVector}
 	if req.Filter != nil {
 		body["filter"] = req.Filter
 	}
@@ -275,7 +264,7 @@ func (p *QdrantPool) Scroll(ctx context.Context, c store.Connection, coll string
 
 // Query finds the nearest points to a vector, or to the vector of a stored point.
 func (p *QdrantPool) Query(ctx context.Context, c store.Connection, coll string, req QdrantQuery, limits Limits) (*Points, error) {
-	body := map[string]any{"limit": limits.MaxRows, "with_payload": withPayload(req.PayloadFields, req.NoPayload), "with_vector": req.WithVector}
+	body := map[string]any{"limit": limits.MaxRows, "with_payload": req.WithPayload, "with_vector": req.WithVector}
 	if req.PointID != nil {
 		body["query"] = req.PointID
 	} else {

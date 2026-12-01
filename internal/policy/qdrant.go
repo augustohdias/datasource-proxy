@@ -407,3 +407,79 @@ func numbers(a []any) error {
 	}
 	return nil
 }
+
+// Payload returns the with_payload value of a read: no payload, the asked fields (none protected),
+// or everything except the protected fields.
+func (p QdrantPolicy) Payload(coll string, fields []string, none bool) (any, error) {
+	if none {
+		return false, nil
+	}
+	if len(fields) > 0 {
+		for _, f := range fields {
+			if hit, ok := p.scope.Protected.Conflicts(coll, f); ok {
+				return nil, deny("payload field %s.%s is protected", coll, hit)
+			}
+		}
+		return fields, nil
+	}
+	if protected := p.scope.Protected.Fields(coll); len(protected) > 0 {
+		return map[string]any{"exclude": protected}, nil
+	}
+	return true, nil
+}
+
+// CheckFilterReferences denies a filter on a protected payload field: Qdrant filters the stored
+// payload, so the answer would tell whether a guess about the value is right.
+func (p QdrantPolicy) CheckFilterReferences(coll string, f map[string]any) error {
+	if len(p.scope.Protected.Fields(coll)) == 0 || f == nil {
+		return nil
+	}
+	return p.filterKeys(coll, "", f)
+}
+
+func (p QdrantPolicy) filterKeys(coll, prefix string, v any) error {
+	switch x := v.(type) {
+	case map[string]any:
+		if key, ok := x["key"].(string); ok {
+			if hit, conflict := p.scope.Protected.Conflicts(coll, joinPath(prefix, key)); conflict {
+				return deny("payload field %s.%s is protected", coll, hit)
+			}
+		}
+		for k, item := range x {
+			next := prefix
+			if k == "nested" {
+				if n, ok := item.(map[string]any); ok {
+					key, _ := n["key"].(string)
+					if hit, conflict := p.scope.Protected.Conflicts(coll, joinPath(prefix, key)); conflict {
+						return deny("payload field %s.%s is protected", coll, hit)
+					}
+					next = joinPath(prefix, key)
+					if err := p.filterKeys(coll, next, n["filter"]); err != nil {
+						return err
+					}
+					continue
+				}
+			}
+			if err := p.filterKeys(coll, next, item); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range x {
+			if err := p.filterKeys(coll, prefix, item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// CheckPayloadReferences denies setting a protected payload field.
+func (p QdrantPolicy) CheckPayloadReferences(coll string, payload map[string]any) error {
+	for k := range payload {
+		if hit, ok := p.scope.Protected.Conflicts(coll, k); ok {
+			return deny("payload field %s.%s is protected", coll, hit)
+		}
+	}
+	return nil
+}

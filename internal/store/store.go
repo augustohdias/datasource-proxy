@@ -78,6 +78,9 @@ type EnvSource struct {
 	Database     string
 	Mode         Mode
 	Objects      []EnvObject
+	// Protected are the fields the LLM must never see or use, as "object.field" ("*.field" for every
+	// object of the source).
+	Protected []string
 }
 
 // EnvObject is a table or collection the environment exposes, with how the LLM should use it.
@@ -146,6 +149,13 @@ CREATE TABLE IF NOT EXISTS env_objects (
 	name TEXT NOT NULL,
 	description TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (env_id, connection_id, name),
+	FOREIGN KEY (env_id, connection_id) REFERENCES env_sources(env_id, connection_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS env_protected (
+	env_id INTEGER NOT NULL,
+	connection_id INTEGER NOT NULL,
+	path TEXT NOT NULL,
+	PRIMARY KEY (env_id, connection_id, path),
 	FOREIGN KEY (env_id, connection_id) REFERENCES env_sources(env_id, connection_id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS audit (
@@ -466,8 +476,32 @@ func (s *Store) Environment(ctx context.Context, id int64) (Environment, error) 
 			e.Sources[i].Objects = append(e.Sources[i].Objects, o)
 		}
 		objs.Close()
+
+		paths, err := s.db.QueryContext(ctx, `SELECT path FROM env_protected WHERE env_id = ? AND connection_id = ? ORDER BY path`, id, e.Sources[i].ConnectionID)
+		if err != nil {
+			return e, err
+		}
+		for paths.Next() {
+			var path string
+			if err := paths.Scan(&path); err != nil {
+				paths.Close()
+				return e, err
+			}
+			e.Sources[i].Protected = append(e.Sources[i].Protected, path)
+		}
+		paths.Close()
 	}
 	return e, nil
+}
+
+// ValidateProtected checks a protected field: "object.field", where the object may be "*" and the
+// field may be a dotted path.
+func ValidateProtected(path string) error {
+	object, field, ok := strings.Cut(strings.TrimSpace(path), ".")
+	if !ok || object == "" || field == "" || strings.HasSuffix(field, ".") || strings.Contains(field, "..") || strings.ContainsAny(path, " $") {
+		return fmt.Errorf("protected field %q must be written as object.field (or *.field)", path)
+	}
+	return nil
 }
 
 // SaveEnvironment creates (ID 0) or replaces an environment with its sources and objects, atomically.
@@ -481,6 +515,11 @@ func (s *Store) SaveEnvironment(ctx context.Context, e Environment) (int64, erro
 	for _, src := range e.Sources {
 		if !src.Mode.Valid() {
 			return 0, fmt.Errorf("unknown mode %q", src.Mode)
+		}
+		for _, path := range src.Protected {
+			if err := ValidateProtected(path); err != nil {
+				return 0, err
+			}
 		}
 	}
 
@@ -513,6 +552,12 @@ func (s *Store) SaveEnvironment(ctx context.Context, e Environment) (int64, erro
 		for _, o := range src.Objects {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO env_objects (env_id, connection_id, name, description) VALUES (?, ?, ?, ?)`,
 				e.ID, src.ConnectionID, strings.TrimSpace(o.Name), strings.TrimSpace(o.Description)); err != nil {
+				return 0, err
+			}
+		}
+		for _, path := range src.Protected {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO env_protected (env_id, connection_id, path) VALUES (?, ?, ?)`,
+				e.ID, src.ConnectionID, strings.ToLower(strings.TrimSpace(path))); err != nil {
 				return 0, err
 			}
 		}

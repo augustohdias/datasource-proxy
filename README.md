@@ -59,6 +59,24 @@ A LLM nunca vê host, usuário ou senha: ela pede por **ambiente** e **fonte**, 
   - Set payload e delete precisam de filtro com pelo menos uma condição. Para apagar por id, use `{"must": [{"has_id": [1, 2]}]}`.
   - O limite funciona como no MongoDB: o proxy busca os ids, nega se passar do limite e escreve com o filtro **e** `has_id`.
 
+## Campos protegidos
+
+Em cada fonte do ambiente, liste os campos que a LLM nunca pode ver nem usar, um por linha:
+
+```
+creators.email
+creators.contact.phone
+*.cpf
+```
+
+`*.campo` vale para todas as tabelas ou coleções da fonte. Proteger um campo protege também o que está dentro dele (`contact` protege `contact.phone`), e citar o campo pai conta como citar o protegido.
+
+- **MySQL:** qualquer uso da coluna é negado: no SELECT, WHERE, JOIN, GROUP BY, ORDER BY, em funções e no SET. `SELECT *` e `t.*` numa tabela com coluna protegida também são negados; liste as colunas. `NATURAL JOIN` e `USING` na coluna também. Uma coluna sem prefixo conta como protegida se qualquer tabela da consulta protege esse nome.
+- **MongoDB:** cada leitura começa com um `$unset` dos campos protegidos, inclusive nos documentos que chegam por `$lookup` e `$unionWith`. O campo some do resultado, e um filtro sobre ele não casa com nada (`$$ROOT` e `$objectToArray` também não o veem). Com coleção protegida, o `find` roda como pipeline. `$graphLookup` e `$geoNear` nessas coleções, e `$lookup` com `foreignField` protegido, são negados.
+- **Qdrant:** as leituras pedem o payload com `exclude` dos campos protegidos. Filtros sobre eles são negados, porque o Qdrant filtra o payload guardado e a resposta revelaria o valor.
+- **Escritas:** update e delete com filtro ou alteração que cite um campo protegido são negados, porque a contagem de linhas alteradas responderia um palpite. Insert e upsert podem gravar o campo.
+- A LLM vê a lista de campos protegidos em `describe_environment`.
+
 ## Skills em markdown
 
 Além da descrição curta de cada tabela, você pode escrever um guia completo em markdown. Configure a pasta na tela **Skills**. Ela precisa ter três subpastas:
@@ -122,6 +140,3 @@ Abra http://127.0.0.1:7878. Na primeira vez você cria a senha de administrador.
 
 Prefira cadastrar um usuário de banco só de leitura. O proxy já barra escritas, e o usuário de leitura é uma segunda barreira.
 
-## Próximas fases
-
-5. Mascaramento de colunas sensíveis.

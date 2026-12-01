@@ -13,8 +13,9 @@ import (
 // Scope lists the objects (tables, collections) an environment exposes on one source. The wildcard
 // "*" exposes every object of the source's default database; an empty scope exposes nothing.
 type Scope struct {
-	Objects  map[string]bool
-	Database string
+	Objects   map[string]bool
+	Database  string
+	Protected Protected
 }
 
 // NewScope builds a scope from the configured object names, case-insensitive.
@@ -185,5 +186,132 @@ func checkTree(stmt sqlparser.Statement, scope Scope) error {
 		}
 		return true, nil
 	}, stmt)
+	if violation != nil || scope.Protected.Empty() {
+		return violation
+	}
+	return checkProtected(stmt, scope.Protected, ctes)
+}
+
+// checkProtected denies any use of a protected column: in the select list, in WHERE, JOIN, GROUP BY,
+// ORDER BY, functions or SET, so a protected value can neither be read nor guessed through a filter.
+// An unqualified column is protected if any table of the statement protects that name. A star over a
+// table with protected columns, NATURAL JOIN and USING on a protected column are denied too.
+func checkProtected(stmt sqlparser.Statement, protected Protected, ctes map[string]bool) error {
+	// alias (or table name) -> table, for every real table of the statement.
+	tables := map[string]string{}
+	var all []string
+	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+		at, ok := node.(*sqlparser.AliasedTableExpr)
+		if !ok {
+			return true, nil
+		}
+		t, ok := at.Expr.(sqlparser.TableName)
+		if !ok {
+			return true, nil
+		}
+		name := strings.ToLower(t.Name.String())
+		if t.Qualifier.IsEmpty() && (ctes[name] || name == "dual") {
+			return true, nil
+		}
+		alias := name
+		if !at.As.IsEmpty() {
+			alias = strings.ToLower(at.As.String())
+		}
+		tables[alias] = name
+		all = append(all, name)
+		return true, nil
+	}, stmt)
+
+	// columnProtected checks one column against the table its qualifier names, or every table.
+	columnProtected := func(qualifier, column string) (string, bool) {
+		candidates := all
+		if qualifier != "" {
+			t, known := tables[strings.ToLower(qualifier)]
+			if !known {
+				// A derived table or CTE: its own query was checked column by column.
+				return "", false
+			}
+			candidates = []string{t}
+		}
+		for _, t := range candidates {
+			if _, hit := protected.Conflicts(t, column); hit {
+				return t + "." + strings.ToLower(column), true
+			}
+		}
+		return "", false
+	}
+
+	var violation error
+	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+		switch n := node.(type) {
+		case *sqlparser.ColName:
+			if name, hit := columnProtected(n.Qualifier.Name.String(), n.Name.String()); hit {
+				violation = deny("column %s is protected", name)
+			}
+		case *sqlparser.Select:
+			// A star reads every column of the tables in its own FROM; a derived table there was
+			// checked column by column.
+			for _, expr := range n.SelectExprs.Exprs {
+				star, ok := expr.(*sqlparser.StarExpr)
+				if !ok {
+					continue
+				}
+				if !star.TableName.IsEmpty() {
+					if t, known := tables[strings.ToLower(star.TableName.Name.String())]; known && len(protected.Fields(t)) > 0 {
+						violation = deny("table %s has protected columns: list the columns instead of %s.*", t, star.TableName.Name.String())
+					}
+					continue
+				}
+				for _, t := range fromTables(n.From, ctes) {
+					if len(protected.Fields(t)) > 0 {
+						violation = deny("table %s has protected columns: list the columns instead of *", t)
+						break
+					}
+				}
+			}
+		case *sqlparser.JoinTableExpr:
+			switch n.Join {
+			case sqlparser.NaturalJoinType, sqlparser.NaturalLeftJoinType, sqlparser.NaturalRightJoinType:
+				violation = deny("NATURAL JOIN is not allowed on a source with protected columns")
+			}
+			if n.Condition != nil {
+				for _, col := range n.Condition.Using {
+					if name, hit := columnProtected("", col.String()); hit {
+						violation = deny("column %s is protected", name)
+					}
+				}
+			}
+		}
+		return violation == nil, nil
+	}, stmt)
 	return violation
+}
+
+// fromTables lists the real tables a FROM clause reads directly, through joins but not into derived
+// tables.
+func fromTables(from []sqlparser.TableExpr, ctes map[string]bool) []string {
+	var out []string
+	var visit func(sqlparser.TableExpr)
+	visit = func(te sqlparser.TableExpr) {
+		switch x := te.(type) {
+		case *sqlparser.AliasedTableExpr:
+			if t, ok := x.Expr.(sqlparser.TableName); ok {
+				name := strings.ToLower(t.Name.String())
+				if !(t.Qualifier.IsEmpty() && (ctes[name] || name == "dual")) {
+					out = append(out, name)
+				}
+			}
+		case *sqlparser.JoinTableExpr:
+			visit(x.LeftExpr)
+			visit(x.RightExpr)
+		case *sqlparser.ParenTableExpr:
+			for _, inner := range x.Exprs {
+				visit(inner)
+			}
+		}
+	}
+	for _, te := range from {
+		visit(te)
+	}
+	return out
 }

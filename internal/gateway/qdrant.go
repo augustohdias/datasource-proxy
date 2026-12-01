@@ -52,16 +52,24 @@ func (g *Gateway) qdrantRead(ctx context.Context, envName, sourceName, coll stri
 	return p, src, c, nil
 }
 
-// readFilter parses and checks the filter and the payload fields of a read.
-func readFilter(p policy.QdrantPolicy, opts QdrantReadOptions) (map[string]any, error) {
+// readFilter parses and checks the filter and the payload fields of a read, and returns the
+// with_payload value that keeps protected fields out.
+func readFilter(p policy.QdrantPolicy, coll string, opts QdrantReadOptions) (map[string]any, any, error) {
 	f, err := policy.ParseQdrantObject(opts.Filter)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := p.CheckFilter(f); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return f, p.CheckPayloadFields(opts.PayloadFields)
+	if err := p.CheckFilterReferences(coll, f); err != nil {
+		return nil, nil, err
+	}
+	if err := p.CheckPayloadFields(opts.PayloadFields); err != nil {
+		return nil, nil, err
+	}
+	payload, err := p.Payload(coll, opts.PayloadFields, opts.NoPayload)
+	return f, payload, err
 }
 
 func pointCount(p *source.Points) int {
@@ -134,11 +142,11 @@ func (g *Gateway) QdrantScroll(ctx context.Context, envName, sourceName, coll, o
 	if err != nil {
 		return nil, err
 	}
-	f, err := readFilter(p, opts)
+	f, payload, err := readFilter(p, coll, opts)
 	if err != nil {
 		return nil, err
 	}
-	req := source.QdrantScroll{Filter: f, PayloadFields: opts.PayloadFields, NoPayload: opts.NoPayload, WithVector: opts.WithVector}
+	req := source.QdrantScroll{Filter: f, WithPayload: payload, WithVector: opts.WithVector}
 	if offset != "" {
 		if req.Offset, err = policy.QdrantPointID(offset); err != nil {
 			return nil, err
@@ -162,11 +170,11 @@ func (g *Gateway) QdrantQuery(ctx context.Context, envName, sourceName, coll str
 	if err != nil {
 		return nil, err
 	}
-	f, err := readFilter(p, opts)
+	f, payload, err := readFilter(p, coll, opts)
 	if err != nil {
 		return nil, err
 	}
-	req := source.QdrantQuery{Using: using, Filter: f, ScoreThreshold: scoreThreshold, PayloadFields: opts.PayloadFields, NoPayload: opts.NoPayload, WithVector: opts.WithVector}
+	req := source.QdrantQuery{Using: using, Filter: f, ScoreThreshold: scoreThreshold, WithPayload: payload, WithVector: opts.WithVector}
 	switch {
 	case (len(vector) == 0) == (pointID == ""):
 		return nil, &policy.Denied{Reason: "give exactly one of vector or point_id"}
@@ -202,7 +210,7 @@ func (g *Gateway) QdrantCount(ctx context.Context, envName, sourceName, coll, fi
 	if err != nil {
 		return 0, err
 	}
-	f, err := readFilter(p, QdrantReadOptions{Filter: filter})
+	f, _, err := readFilter(p, coll, QdrantReadOptions{Filter: filter})
 	if err != nil {
 		return 0, err
 	}
@@ -300,6 +308,12 @@ func (g *Gateway) QdrantSetPayload(ctx context.Context, envName, sourceName, col
 	if err := p.CheckPayload(pl); err != nil {
 		return 0, err
 	}
+	if err := p.CheckFilterReferences(coll, f); err != nil {
+		return 0, err
+	}
+	if err := p.CheckPayloadReferences(coll, pl); err != nil {
+		return 0, err
+	}
 	affected, err = g.qdrant.SetPayloadBounded(ctx, c, coll, f, pl, max, g.limits.Timeout)
 	return affected, pointCapDenial(err)
 }
@@ -322,6 +336,9 @@ func (g *Gateway) QdrantDelete(ctx context.Context, envName, sourceName, coll, f
 		return 0, err
 	}
 	if err := p.CheckWriteFilter(f); err != nil {
+		return 0, err
+	}
+	if err := p.CheckFilterReferences(coll, f); err != nil {
 		return 0, err
 	}
 	affected, err = g.qdrant.DeleteBounded(ctx, c, coll, f, max, g.limits.Timeout)

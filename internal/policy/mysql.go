@@ -26,6 +26,9 @@ func NewScope(database string, objects []string) Scope {
 	return s
 }
 
+// Allows reports whether the scope exposes the object.
+func (s Scope) Allows(object string) bool { return s.allows(object) }
+
 func (s Scope) allows(object string) bool {
 	return s.Objects["*"] || s.Objects[strings.ToLower(object)]
 }

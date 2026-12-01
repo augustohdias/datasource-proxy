@@ -48,6 +48,16 @@ type executeOutput struct {
 	AffectedRows int64 `json:"affected_rows"`
 }
 
+type skillInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"source name inside the environment"`
+	Object      string `json:"object" jsonschema:"table or collection listed in the source's skills"`
+}
+
+type skillOutput struct {
+	Skill string `json:"skill"`
+}
+
 type tableInput struct {
 	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
 	Source      string `json:"source" jsonschema:"MySQL source name inside the environment"`
@@ -76,6 +86,12 @@ func NewServer(g *gateway.Gateway, version string) *mcp.Server {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in envInput) (*mcp.CallToolResult, gateway.EnvironmentView, error) {
 			env, err := g.Environment(ctx, in.Environment)
 			return nil, env, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "read_skill", Description: "Read the user's markdown guide for one table or collection in scope: what it holds, how it joins, which filters to use. Check it before querying an object listed in a source's skills."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in skillInput) (*mcp.CallToolResult, skillOutput, error) {
+			body, err := g.ReadSkill(ctx, in.Environment, in.Source, in.Object)
+			return nil, skillOutput{Skill: body}, err
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "mysql_list_tables", Description: "List the tables a MySQL source exposes in the environment."},

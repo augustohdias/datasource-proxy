@@ -1,0 +1,24 @@
+{{define "skills.html"}}{{template "head" .}}{{template "nav"}}<main>
+{{template "messages" .}}
+{{with .Data}}<div class="card"><h1>Skills</h1>
+<p class="muted">Guias em markdown que ensinam a LLM a usar cada tabela ou coleção. Uma skill só descreve: ela não libera acesso. A LLM só vê a skill de um objeto que está no escopo do ambiente.</p>
+<form method="post" action="/skills"><label>Pasta das skills <small>(caminho absoluto; deixe vazio para desligar)</small></label>
+<input name="dir" value="{{.Dir}}" placeholder="/home/voce/skills">
+<div class="actions"><button>Salvar</button></div></form>
+<p class="muted" style="margin-top:16px">A pasta precisa ter três subpastas: <code>sql</code>, <code>mongodb</code> e <code>qdrant</code>. Cada arquivo <code>.md</code> começa assim:</p>
+<pre>---
+collection: campaigns
+environment: prod
+database: appdb   # opcional
+---
+O que a tabela guarda, como liga nas outras, quais filtros usar.</pre></div>
+
+{{if .Dir}}<div class="card"><h2>Skills encontradas</h2>
+{{if .Skills}}<table><tr><th>Objeto</th><th>Ambiente</th><th>Tipo</th><th>Status</th></tr>
+{{range .Skills}}<tr><td>{{.Skill.Collection}}{{if .Skill.Database}}<br><small>{{.Skill.Database}}</small>{{end}}</td><td>{{.Skill.Environment}}</td><td>{{.Skill.Kind}}</td>
+<td><span class="tag {{if .Active}}allow{{else}}deny{{end}}">{{if .Active}}ativa{{else}}inativa{{end}}</span><br><small>{{.Status}}</small></td></tr>{{end}}
+</table>{{else}}<p class="muted">Nenhum arquivo .md encontrado.</p>{{end}}</div>
+{{if .Problems}}<div class="card"><h2>Arquivos ignorados</h2><table><tr><th>Arquivo</th><th>Motivo</th></tr>
+{{range .Problems}}<tr><td><small>{{.Path}}</small></td><td>{{.Reason}}</td></tr>{{end}}</table></div>{{end}}{{end}}
+{{end}}
+{{template "foot"}}{{end}}

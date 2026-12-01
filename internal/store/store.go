@@ -72,6 +72,7 @@ type EnvSource struct {
 	ConnectionID int64
 	Connection   string
 	Kind         Kind
+	Database     string
 	Mode         Mode
 	Objects      []EnvObject
 }
@@ -399,13 +400,13 @@ func (s *Store) Environment(ctx context.Context, id int64) (Environment, error) 
 		return e, err
 	}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT es.connection_id, c.name, c.kind, es.mode FROM env_sources es JOIN connections c ON c.id = es.connection_id WHERE es.env_id = ? ORDER BY c.name`, id)
+	rows, err := s.db.QueryContext(ctx, `SELECT es.connection_id, c.name, c.kind, c.database, es.mode FROM env_sources es JOIN connections c ON c.id = es.connection_id WHERE es.env_id = ? ORDER BY c.name`, id)
 	if err != nil {
 		return e, err
 	}
 	for rows.Next() {
 		var src EnvSource
-		if err := rows.Scan(&src.ConnectionID, &src.Connection, &src.Kind, &src.Mode); err != nil {
+		if err := rows.Scan(&src.ConnectionID, &src.Connection, &src.Kind, &src.Database, &src.Mode); err != nil {
 			rows.Close()
 			return e, err
 		}

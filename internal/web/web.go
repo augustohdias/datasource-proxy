@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/augusto/datasource-proxy/internal/skills"
 	"github.com/augusto/datasource-proxy/internal/store"
 	"github.com/augusto/datasource-proxy/internal/unlock"
 )
@@ -87,6 +88,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /environments", s.auth(s.saveEnvironment))
 	mux.Handle("POST /environments/{id}/delete", s.auth(s.deleteEnvironment))
 	mux.Handle("GET /audit", s.auth(s.auditLog))
+	mux.Handle("GET /skills", s.auth(s.skillsPage))
+	mux.Handle("POST /skills", s.auth(s.saveSkillsDir))
 
 	mux.Handle("GET /2fa", s.authAllowing2FASetup(s.twoFactorForm))
 	mux.Handle("GET /2fa/qr.png", s.authAllowing2FASetup(s.twoFactorQR))
@@ -652,4 +655,93 @@ func (s *Server) apiLock(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) apiSessions(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.unlock.Sessions())
+}
+
+// --- skills ---
+
+// skillsDirKey mirrors gateway.SkillsDirKey; the web package does not import the gateway.
+const skillsDirKey = "skills_dir"
+
+type skillRow struct {
+	Skill  skills.Skill
+	Status string
+	Active bool
+}
+
+type skillsData struct {
+	Dir      string
+	Skills   []skillRow
+	Problems []skills.Problem
+}
+
+// skillStatus explains whether a skill reaches the LLM: only when its environment has a source of the
+// same kind (and database, when named) whose scope exposes the object.
+func skillStatus(sk skills.Skill, envs []store.Environment) (string, bool) {
+	for _, e := range envs {
+		if e.Name != sk.Environment {
+			continue
+		}
+		sourceFound := false
+		for _, src := range e.Sources {
+			if !sk.Matches(e.Name, src.Kind, src.Database, sk.Collection) {
+				continue
+			}
+			sourceFound = true
+			for _, o := range src.Objects {
+				if o.Name == "*" || strings.EqualFold(o.Name, sk.Collection) {
+					return "ativa em " + src.Connection, true
+				}
+			}
+		}
+		if sourceFound {
+			return "fora do escopo: libere " + sk.Collection + " no ambiente para a LLM ver esta skill", false
+		}
+		return "o ambiente não tem fonte " + string(sk.Kind) + " com esse banco", false
+	}
+	return "o ambiente " + sk.Environment + " não existe", false
+}
+
+func (s *Server) skillsPage(w http.ResponseWriter, r *http.Request) {
+	s.renderSkills(w, r, page{Title: "Skills", Flash: r.URL.Query().Get("ok")})
+}
+
+func (s *Server) renderSkills(w http.ResponseWriter, r *http.Request, p page) {
+	data := skillsData{}
+	if dir, err := s.store.Setting(r.Context(), skillsDirKey); err == nil {
+		data.Dir = string(dir)
+	}
+	envs, err := s.store.Environments(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	loaded, problems := skills.Load(data.Dir)
+	data.Problems = problems
+	for _, sk := range loaded {
+		status, active := skillStatus(sk, envs)
+		data.Skills = append(data.Skills, skillRow{Skill: sk, Status: status, Active: active})
+	}
+	p.Data = data
+	s.render(w, "skills.html", p)
+}
+
+func (s *Server) saveSkillsDir(w http.ResponseWriter, r *http.Request) {
+	dir := strings.TrimSpace(r.FormValue("dir"))
+	if dir == "" {
+		if err := s.store.DeleteSetting(r.Context(), skillsDirKey); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "/skills?ok=Pasta+de+skills+removida", http.StatusSeeOther)
+		return
+	}
+	if err := skills.Validate(dir); err != nil {
+		s.renderSkills(w, r, page{Title: "Skills", Error: "Pasta inválida: " + err.Error()})
+		return
+	}
+	if err := s.store.SetSetting(r.Context(), skillsDirKey, []byte(dir)); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/skills?ok=Pasta+de+skills+salva", http.StatusSeeOther)
 }

@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -193,4 +194,68 @@ func TestGateway_WriteAboveTheCapIsDenied(t *testing.T) {
 	assert.ErrorContains(t, err, "rolled back")
 	log, _ := s.AuditLog(ctx, 1)
 	assert.Equal(t, store.DecisionDeny, log[0].Decision)
+}
+
+func writeSkill(t *testing.T, dir, folder, name, content string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, folder), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, folder, name), []byte(content), 0o644))
+}
+
+func newSkillsGateway(t *testing.T) (*Gateway, *store.Store) {
+	t.Helper()
+	g, s, _ := newTestGateway(t)
+	dir := t.TempDir()
+	for _, f := range []string{"sql", "mongodb", "qdrant"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, f), 0o755))
+	}
+	writeSkill(t, dir, "sql", "campaigns.md", "---\ncollection: campaigns\nenvironment: prod\ndatabase: appdb\n---\nUse brand_id para filtrar.")
+	writeSkill(t, dir, "sql", "brands.md", "---\ncollection: brands\nenvironment: prod\n---\nMarcas.")
+	writeSkill(t, dir, "sql", "other-db.md", "---\ncollection: campaigns\nenvironment: prod\ndatabase: otherdb\n---\nOutro banco.")
+	require.NoError(t, s.SetSetting(context.Background(), SkillsDirKey, []byte(dir)))
+	return g, s
+}
+
+func TestGateway_SkillOfAnObjectInScope(t *testing.T) {
+	ctx := context.Background()
+	g, _ := newSkillsGateway(t)
+
+	body, err := g.ReadSkill(ctx, "prod", "appdb", "Campaigns")
+	require.NoError(t, err)
+	assert.Equal(t, "Use brand_id para filtrar.", body, "the skill of the source's database, not of another one")
+
+	env, err := g.Environment(ctx, "prod")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"campaigns"}, env.Sources[0].Skills)
+	assert.True(t, env.Sources[0].Objects[0].HasSkill)
+}
+
+func TestGateway_ASkillNeverGrantsAccess(t *testing.T) {
+	ctx := context.Background()
+	g, _ := newSkillsGateway(t)
+
+	_, err := g.ReadSkill(ctx, "prod", "appdb", "brands")
+	assert.True(t, policy.IsDenied(err), "brands has a skill but is outside the scope")
+
+	_, err = g.MySQLQuery(ctx, "prod", "appdb", "SELECT * FROM brands", 0)
+	assert.True(t, policy.IsDenied(err), "the skill does not open the table to queries")
+
+	env, _ := g.Environment(ctx, "prod")
+	assert.NotContains(t, env.Sources[0].Skills, "brands")
+}
+
+func TestGateway_WildcardScopeListsEverySkillOfTheSource(t *testing.T) {
+	ctx := context.Background()
+	g, s := newSkillsGateway(t)
+	env, _ := s.EnvironmentByName(ctx, "prod")
+	env.Sources[0].Objects = []store.EnvObject{{Name: "*"}}
+	_, err := s.SaveEnvironment(ctx, env)
+	require.NoError(t, err)
+
+	view, err := g.Environment(ctx, "prod")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"campaigns", "brands"}, view.Sources[0].Skills)
+	body, err := g.ReadSkill(ctx, "prod", "appdb", "brands")
+	require.NoError(t, err)
+	assert.Equal(t, "Marcas.", body)
 }

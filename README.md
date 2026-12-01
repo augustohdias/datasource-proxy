@@ -37,6 +37,34 @@ A LLM nunca vê host, usuário ou senha: ela pede por **ambiente** e **fonte**, 
   - `REPLACE`, DDL (`DROP`, `ALTER`, `CREATE`, `TRUNCATE`, `RENAME`), `GRANT`, `LOAD DATA` e `CALL` são sempre negados.
   - A escrita roda numa transação. Se alterar mais linhas que o limite do ambiente (padrão 100), o proxy desfaz e nega. Linhas alteradas por `ON DELETE CASCADE` ou por triggers não entram na conta do MySQL.
 
+## Skills em markdown
+
+Além da descrição curta de cada tabela, você pode escrever um guia completo em markdown. Configure a pasta na tela **Skills**. Ela precisa ter três subpastas:
+
+```
+skills/
+  sql/       tabelas MySQL
+  mongodb/   coleções MongoDB
+  qdrant/    coleções Qdrant
+```
+
+Cada arquivo `.md` começa com um cabeçalho:
+
+```markdown
+---
+collection: campaigns     # ou table:
+environment: prod
+database: db-appdb-prod # opcional; se vier, precisa ser o banco da conexão
+---
+O que a tabela guarda, como liga nas outras, quais filtros usar.
+```
+
+- **Uma skill descreve, mas não libera.** A LLM só vê a skill de um objeto que está no escopo do ambiente. Assim, quem consegue escrever na pasta não amplia o acesso.
+- A tela Skills mostra cada arquivo: **ativa**, **fora do escopo** (com o que falta liberar) ou **ignorado** (cabeçalho inválido, arquivo duplicado, maior que 64 KB ou link simbólico).
+- A LLM vê quais objetos têm skill em `describe_environment` e lê cada uma com `read_skill`.
+- Os arquivos são lidos a cada chamada. Edite e salve, sem reiniciar o proxy.
+- Há um exemplo em `examples/skills`.
+
 ## Limites do que o proxy protege
 
 O proxy controla o caminho MCP: o que a LLM pede pelas ferramentas. Um processo que roda com o seu usuário do sistema também consegue ler o keyring e o arquivo de dados. Isso inclui um terminal que a LLM controla. Para que a LLM não tenha esse caminho, não dê a ela shell livre nas sessões em que ela usa o proxy, ou rode o proxy com outro usuário do sistema.

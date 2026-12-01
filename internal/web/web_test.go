@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -224,4 +225,34 @@ func TestWeb_APIUnlocksWithAValidCode(t *testing.T) {
 	assert.Equal(t, http.StatusOK, apiPost(h, "/api/lock", `{"environment":"prod"}`, cli).Code)
 	_, ok = u.Active("prod")
 	assert.False(t, ok)
+}
+
+func TestWeb_SkillsPageValidatesTheDirectoryAndShowsStatus(t *testing.T) {
+	h, st, u := newTestServerWithUnlock(t)
+	origin := "http://127.0.0.1:7878"
+	session := sessionFrom(post(h, "/setup", url.Values{"password": {"a-long-enough-password"}, "confirm": {"a-long-enough-password"}}, nil, origin))
+	enroll(t, u)
+
+	rec := post(h, "/skills", url.Values{"dir": {t.TempDir()}}, session, origin)
+	assert.Contains(t, rec.Body.String(), "subdirectories", "a folder without sql, mongodb and qdrant is refused")
+
+	dir := t.TempDir()
+	for _, f := range []string{"sql", "mongodb", "qdrant"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, f), 0o755))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sql", "campaigns.md"), []byte("---\ncollection: campaigns\nenvironment: prod\n---\nx"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sql", "broken.md"), []byte("no front matter"), 0o644))
+	rec = post(h, "/skills", url.Values{"dir": {dir}}, session, origin)
+	require.Equal(t, http.StatusSeeOther, rec.Code)
+
+	body := get(h, "/skills", session).Body.String()
+	assert.Contains(t, body, "o ambiente prod não existe")
+	assert.Contains(t, body, "broken.md")
+
+	pw := "x"
+	connID, err := st.SaveConnection(context.Background(), store.Connection{Name: "appdb", Kind: store.KindMySQL, Host: "h", Port: 3306, TLS: store.TLSVerify}, &pw)
+	require.NoError(t, err)
+	_, err = st.SaveEnvironment(context.Background(), store.Environment{Name: "prod", Sources: []store.EnvSource{{ConnectionID: connID, Mode: store.ModeRead}}})
+	require.NoError(t, err)
+	assert.Contains(t, get(h, "/skills", session).Body.String(), "fora do escopo")
 }

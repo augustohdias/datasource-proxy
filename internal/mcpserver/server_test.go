@@ -92,7 +92,7 @@ func TestServer_ListsToolsAndDeniesAWrite(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
 	}
-	assert.ElementsMatch(t, []string{"list_environments", "describe_environment", "mysql_list_tables", "mysql_describe_table", "mysql_query", "mysql_execute"}, names)
+	assert.ElementsMatch(t, []string{"list_environments", "describe_environment", "mysql_list_tables", "mysql_describe_table", "mysql_query", "mysql_execute", "read_skill"}, names)
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "mysql_query", Arguments: map[string]any{
 		"environment": "prod", "source": "appdb", "sql": "DELETE FROM campaigns",

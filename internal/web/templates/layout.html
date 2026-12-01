@@ -25,7 +25,7 @@ code,pre{font-family:ui-monospace,monospace;font-size:13px}pre{background:var(--
 fieldset{border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:12px 0}legend{padding:0 6px;font-weight:600}
 </style></head><body>{{end}}
 
-{{define "nav"}}<header><a class="brand" href="/">datasource-proxy</a><a href="/">Painel</a><a href="/unlock">Liberar escrita</a><a href="/audit">Auditoria</a><a href="/2fa">2FA</a>
+{{define "nav"}}<header><a class="brand" href="/">datasource-proxy</a><a href="/">Painel</a><a href="/unlock">Liberar escrita</a><a href="/skills">Skills</a><a href="/audit">Auditoria</a><a href="/2fa">2FA</a>
 <form class="inline" method="post" action="/logout"><button class="secondary">Sair</button></form></header>{{end}}
 
 {{define "messages"}}{{if .Flash}}<div class="flash">{{.Flash}}</div>{{end}}{{if .Error}}<div class="error">{{.Error}}</div>{{end}}{{end}}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/augusto/datasource-proxy/internal/policy"
+	"github.com/augusto/datasource-proxy/internal/skills"
 	"github.com/augusto/datasource-proxy/internal/source"
 	"github.com/augusto/datasource-proxy/internal/store"
 	"github.com/augusto/datasource-proxy/internal/unlock"
@@ -71,6 +72,10 @@ func scopeOf(src store.EnvSource, c store.Connection) policy.Scope {
 		names = append(names, o.Name)
 	}
 	return policy.NewScope(c.Database, names)
+}
+
+func scopeOfSource(src store.EnvSource) policy.Scope {
+	return scopeOf(src, store.Connection{Database: src.Database})
 }
 
 func (g *Gateway) audit(ctx context.Context, env, src, tool, statement string, started time.Time, rows int, err error) {
@@ -230,23 +235,61 @@ type EnvironmentView struct {
 }
 
 type SourceView struct {
-	Name    string            `json:"name"`
-	Kind    store.Kind        `json:"kind"`
-	Mode    store.Mode        `json:"mode"`
-	Objects []store.EnvObject `json:"objects"`
+	Name    string       `json:"name"`
+	Kind    store.Kind   `json:"kind"`
+	Mode    store.Mode   `json:"mode"`
+	Objects []ObjectView `json:"objects"`
+	// Skills names every object in scope that has a markdown guide; read it with read_skill.
+	Skills []string `json:"skills,omitempty"`
 }
 
-func (g *Gateway) view(e store.Environment) EnvironmentView {
+type ObjectView struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	HasSkill    bool   `json:"has_skill,omitempty"`
+}
+
+// SkillsDirKey is the setting that holds the skills directory.
+const SkillsDirKey = "skills_dir"
+
+func (g *Gateway) loadSkills(ctx context.Context) []skills.Skill {
+	dir, err := g.store.Setting(ctx, SkillsDirKey)
+	if err != nil {
+		return nil
+	}
+	loaded, _ := skills.Load(string(dir))
+	return loaded
+}
+
+// skillsInScope returns the skills of the source whose object the environment exposes.
+func skillsInScope(all []skills.Skill, env string, src store.EnvSource) []skills.Skill {
+	scope := scopeOfSource(src)
+	var out []skills.Skill
+	for _, s := range all {
+		if s.Matches(env, src.Kind, src.Database, s.Collection) && scope.Allows(s.Collection) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (g *Gateway) view(e store.Environment, all []skills.Skill) EnvironmentView {
 	v := EnvironmentView{Name: e.Name, Description: e.Description, Sources: []SourceView{}, MaxAffectedRows: e.MaxAffectedRows}
 	if s, ok := g.sessions.Active(e.Name); ok {
 		v.WriteUnlockedUntil = &s.Expires
 	}
 	for _, s := range e.Sources {
-		objs := s.Objects
-		if objs == nil {
-			objs = []store.EnvObject{}
+		inScope := skillsInScope(all, e.Name, s)
+		has := map[string]bool{}
+		sv := SourceView{Name: s.Connection, Kind: s.Kind, Mode: s.Mode, Objects: []ObjectView{}}
+		for _, sk := range inScope {
+			has[strings.ToLower(sk.Collection)] = true
+			sv.Skills = append(sv.Skills, sk.Collection)
 		}
-		v.Sources = append(v.Sources, SourceView{Name: s.Connection, Kind: s.Kind, Mode: s.Mode, Objects: objs})
+		for _, o := range s.Objects {
+			sv.Objects = append(sv.Objects, ObjectView{Name: o.Name, Description: o.Description, HasSkill: has[strings.ToLower(o.Name)]})
+		}
+		v.Sources = append(v.Sources, sv)
 	}
 	return v
 }
@@ -256,9 +299,10 @@ func (g *Gateway) Environments(ctx context.Context) ([]EnvironmentView, error) {
 	if err != nil {
 		return nil, err
 	}
+	all := g.loadSkills(ctx)
 	out := make([]EnvironmentView, 0, len(envs))
 	for _, e := range envs {
-		out = append(out, g.view(e))
+		out = append(out, g.view(e, all))
 	}
 	return out, nil
 }
@@ -271,5 +315,32 @@ func (g *Gateway) Environment(ctx context.Context, name string) (EnvironmentView
 	if err != nil {
 		return EnvironmentView{}, err
 	}
-	return g.view(e), nil
+	return g.view(e, g.loadSkills(ctx)), nil
+}
+
+// ReadSkill returns the markdown guide of one object in scope. An object outside the scope is denied
+// even if a guide exists for it: a skill describes, it never grants.
+func (g *Gateway) ReadSkill(ctx context.Context, envName, sourceName, object string) (string, error) {
+	env, err := g.store.EnvironmentByName(ctx, envName)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", &policy.Denied{Reason: fmt.Sprintf("unknown environment %q", envName)}
+	}
+	if err != nil {
+		return "", err
+	}
+	for _, src := range env.Sources {
+		if src.Connection != sourceName {
+			continue
+		}
+		if !scopeOfSource(src).Allows(object) {
+			return "", &policy.Denied{Reason: fmt.Sprintf("%s is outside the environment scope", object)}
+		}
+		for _, s := range skillsInScope(g.loadSkills(ctx), envName, src) {
+			if strings.EqualFold(s.Collection, object) {
+				return s.Body, nil
+			}
+		}
+		return "", fmt.Errorf("no skill for %s", object)
+	}
+	return "", &policy.Denied{Reason: fmt.Sprintf("source %q is not in environment %q", sourceName, envName)}
 }

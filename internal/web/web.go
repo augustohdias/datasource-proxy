@@ -338,6 +338,7 @@ func (s *Server) saveConnection(w http.ResponseWriter, r *http.Request) {
 		ID: id, Name: strings.TrimSpace(r.FormValue("name")), Kind: store.Kind(r.FormValue("kind")),
 		Host: strings.TrimSpace(r.FormValue("host")), Port: port, Username: strings.TrimSpace(r.FormValue("username")),
 		Database: strings.TrimSpace(r.FormValue("database")), TLS: r.FormValue("tls"),
+		Options: strings.TrimSpace(r.FormValue("options")),
 	}
 	var password *string
 	if pw := r.FormValue("password"); pw != "" {

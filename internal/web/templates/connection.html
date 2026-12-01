@@ -5,14 +5,17 @@
 <div class="row"><div><label>Nome</label><input name="name" value="{{.Name}}" required></div>
 <div><label>Tipo</label><select name="kind">
 <option value="mysql" {{if eq .Kind "mysql"}}selected{{end}}>MySQL</option>
-<option value="mongodb" {{if eq .Kind "mongodb"}}selected{{end}}>MongoDB (fase 3)</option>
+<option value="mongodb" {{if eq .Kind "mongodb"}}selected{{end}}>MongoDB</option>
 <option value="qdrant" {{if eq .Kind "qdrant"}}selected{{end}}>Qdrant (fase 4)</option></select></div></div>
 <div class="row"><div><label>Host</label><input name="host" value="{{.Host}}" required></div>
-<div><label>Porta</label><input name="port" type="number" value="{{.Port}}" required></div></div>
+<div><label>Porta</label><input name="port" type="number" min="0" max="65535" value="{{.Port}}" required>
+<small>MongoDB: porta 0 usa mongodb+srv (Atlas).</small></div></div>
 <div class="row"><div><label>Usuário</label><input name="username" value="{{.Username}}" autocomplete="off"></div>
 <div><label>Banco</label><input name="database" value="{{.Database}}"></div></div>
 <label>Senha</label><input type="password" name="password" autocomplete="new-password" placeholder="{{if .HasSecret}}guardada — deixe vazio para manter{{else}}nenhuma guardada{{end}}">
 <small>A senha é criptografada com a chave do keyring do sistema e nunca volta para esta tela nem para a LLM.</small>
+<label>Opções (só MongoDB)</label><input name="options" value="{{.Options}}" placeholder="authSource=admin&amp;replicaSet=rs0">
+<small>Aceitas: authSource, authMechanism, replicaSet, readPreference, directConnection, appName, retryWrites, retryReads, w, readConcernLevel, maxPoolSize, connectTimeoutMS, serverSelectionTimeoutMS, loadBalanced, compressors. O TLS é escolhido abaixo.</small>
 <label>TLS</label><select name="tls">
 <option value="verify" {{if eq .TLS "verify"}}selected{{end}}>Verificar certificado</option>
 <option value="skip-verify" {{if eq .TLS "skip-verify"}}selected{{end}}>Criptografar sem verificar o certificado</option>

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -43,15 +44,17 @@ const (
 )
 
 type Connection struct {
-	ID        int64
-	UID       string
-	Name      string
-	Kind      Kind
-	Host      string
-	Port      int
-	Username  string
-	Database  string
-	TLS       string
+	ID       int64
+	UID      string
+	Name     string
+	Kind     Kind
+	Host     string
+	Port     int
+	Username string
+	Database string
+	TLS      string
+	// Options are extra URI options of a MongoDB connection, as a query string (authSource=admin&...).
+	Options   string
 	HasSecret bool
 }
 
@@ -180,6 +183,10 @@ func Open(path string, v *vault.Vault) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrating the store: %w", err)
 	}
+	if err := addColumn(db, "connections", "options", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrating the store: %w", err)
+	}
 	return &Store{db: db, vault: v}, nil
 }
 
@@ -245,11 +252,11 @@ func (s *Store) SetSealedSetting(ctx context.Context, key string, value []byte) 
 
 // --- connections ---
 
-const connectionColumns = `id, uid, name, kind, host, port, username, database, tls, secret IS NOT NULL`
+const connectionColumns = `id, uid, name, kind, host, port, username, database, tls, options, secret IS NOT NULL`
 
 func scanConnection(row interface{ Scan(...any) error }) (Connection, error) {
 	var c Connection
-	err := row.Scan(&c.ID, &c.UID, &c.Name, &c.Kind, &c.Host, &c.Port, &c.Username, &c.Database, &c.TLS, &c.HasSecret)
+	err := row.Scan(&c.ID, &c.UID, &c.Name, &c.Kind, &c.Host, &c.Port, &c.Username, &c.Database, &c.TLS, &c.Options, &c.HasSecret)
 	return c, err
 }
 
@@ -286,10 +293,41 @@ func validateConnection(c Connection) error {
 		return fmt.Errorf("unknown kind %q", c.Kind)
 	case strings.TrimSpace(c.Host) == "":
 		return errors.New("host is required")
+	case c.Port == 0 && c.Kind == KindMongoDB:
+		// mongodb+srv: the port comes from the DNS lookup.
 	case c.Port <= 0 || c.Port > 65535:
 		return errors.New("port must be between 1 and 65535")
-	case c.TLS != TLSVerify && c.TLS != TLSSkipVerify && c.TLS != TLSOff:
+	}
+	if c.TLS != TLSVerify && c.TLS != TLSSkipVerify && c.TLS != TLSOff {
 		return fmt.Errorf("unknown TLS mode %q", c.TLS)
+	}
+	return validateOptions(c)
+}
+
+// mongoOptions are the URI options a MongoDB connection may set. TLS has its own field, and anything
+// else is refused rather than passed to the driver unchecked.
+var mongoOptions = map[string]bool{
+	"authSource": true, "authMechanism": true, "replicaSet": true, "readPreference": true,
+	"directConnection": true, "appName": true, "retryWrites": true, "retryReads": true, "w": true,
+	"readConcernLevel": true, "maxPoolSize": true, "connectTimeoutMS": true, "serverSelectionTimeoutMS": true,
+	"loadBalanced": true, "compressors": true,
+}
+
+func validateOptions(c Connection) error {
+	if strings.TrimSpace(c.Options) == "" {
+		return nil
+	}
+	if c.Kind != KindMongoDB {
+		return errors.New("options are only for MongoDB connections")
+	}
+	q, err := url.ParseQuery(c.Options)
+	if err != nil {
+		return fmt.Errorf("options must be a query string like authSource=admin&replicaSet=rs0: %w", err)
+	}
+	for key := range q {
+		if !mongoOptions[key] {
+			return fmt.Errorf("option %q is not allowed", key)
+		}
 	}
 	return nil
 }
@@ -301,8 +339,8 @@ func (s *Store) SaveConnection(ctx context.Context, c Connection, password *stri
 	}
 	if c.ID == 0 {
 		c.UID = uuid.NewString()
-		res, err := s.db.ExecContext(ctx, `INSERT INTO connections (uid, name, kind, host, port, username, database, tls) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			c.UID, c.Name, c.Kind, c.Host, c.Port, c.Username, c.Database, c.TLS)
+		res, err := s.db.ExecContext(ctx, `INSERT INTO connections (uid, name, kind, host, port, username, database, tls, options) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			c.UID, c.Name, c.Kind, c.Host, c.Port, c.Username, c.Database, c.TLS, c.Options)
 		if err != nil {
 			return 0, err
 		}
@@ -315,8 +353,8 @@ func (s *Store) SaveConnection(ctx context.Context, c Connection, password *stri
 			return 0, err
 		}
 		c.UID = current.UID
-		if _, err := s.db.ExecContext(ctx, `UPDATE connections SET name = ?, kind = ?, host = ?, port = ?, username = ?, database = ?, tls = ? WHERE id = ?`,
-			c.Name, c.Kind, c.Host, c.Port, c.Username, c.Database, c.TLS, c.ID); err != nil {
+		if _, err := s.db.ExecContext(ctx, `UPDATE connections SET name = ?, kind = ?, host = ?, port = ?, username = ?, database = ?, tls = ?, options = ? WHERE id = ?`,
+			c.Name, c.Kind, c.Host, c.Port, c.Username, c.Database, c.TLS, c.Options, c.ID); err != nil {
 			return 0, err
 		}
 	}

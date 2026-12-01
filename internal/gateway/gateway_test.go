@@ -64,7 +64,7 @@ func newTestGatewayWithSessions(t *testing.T) (*Gateway, *store.Store, *fakeMySQ
 
 	fake := &fakeMySQL{}
 	sessions := fakeSessions{}
-	g, err := New(s, fake, sessions)
+	g, err := New(s, fake, nil, sessions)
 	require.NoError(t, err)
 	return g, s, fake, sessions
 }

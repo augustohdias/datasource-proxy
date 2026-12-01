@@ -120,20 +120,28 @@ func serve(args []string) error {
 
 	sessions := unlock.New(st)
 	mysqlPool := source.NewMySQLPool(st)
-	gw, err := gateway.New(st, mysqlPool, sessions)
+	mongoPool := source.NewMongoPool(st)
+	gw, err := gateway.New(st, mysqlPool, mongoPool, sessions)
 	if err != nil {
 		return err
 	}
 
 	mcpURL := "http://" + *listen + "/mcp"
 	ui, err := web.New(st, sessions, web.Hooks{
-		ConnectionChanged: mysqlPool.Forget,
+		ConnectionChanged: func(id int64) {
+			mysqlPool.Forget(id)
+			mongoPool.Forget(id)
+		},
 		TestConnection: func(ctx context.Context, c store.Connection) error {
-			if c.Kind != store.KindMySQL {
-				return errors.New("teste disponível só para MySQL nesta versão")
+			switch c.Kind {
+			case store.KindMySQL:
+				mysqlPool.Forget(c.ID)
+				return mysqlPool.Ping(ctx, c)
+			case store.KindMongoDB:
+				mongoPool.Forget(c.ID)
+				return mongoPool.Ping(ctx, c)
 			}
-			mysqlPool.Forget(c.ID)
-			return mysqlPool.Ping(ctx, c)
+			return errors.New("teste ainda não disponível para Qdrant")
 		},
 		MCPToken: token.get,
 		MCPURL:   mcpURL,

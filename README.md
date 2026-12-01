@@ -1,6 +1,6 @@
 # datasource-proxy
 
-Proxy MCP local entre a LLM e os seus bancos (MySQL; MongoDB e Qdrant nas próximas fases).
+Proxy MCP local entre a LLM e os seus bancos (MySQL e MongoDB; Qdrant na próxima fase).
 A LLM nunca vê host, usuário ou senha: ela pede por **ambiente** e **fonte**, e o proxy decide.
 
 ## Regras de segurança
@@ -16,6 +16,12 @@ A LLM nunca vê host, usuário ou senha: ela pede por **ambiente** e **fonte**, 
   - Negados: `INTO OUTFILE`, `FOR UPDATE`, `LOAD_FILE`, `SLEEP`, `BENCHMARK` e as funções de lock.
   - O comando roda numa transação `READ ONLY`, então o próprio servidor recusa qualquer escrita.
   - Limites: 1000 linhas, 1 MB e 30 s.
+- MongoDB em modo leitura:
+  - Filtros, projeções, ordenação, pipelines e documentos chegam como Extended JSON (`{"_id": {"$oid": "..."}}`).
+  - Cada operador e cada estágio passa por uma lista do que é permitido. O que não está na lista é negado.
+  - Negados: `$where`, `$function`, `$accumulator`, `$out`, `$merge`, `$documents` e os estágios de introspecção do servidor (`$currentOp`, `$collStats`, `$indexStats`, ...).
+  - `$lookup`, `$graphLookup` e `$unionWith` só alcançam coleções do escopo, inclusive dentro de `$facet` e de sub-pipelines. Coleções `system.*` nunca, nem com `*`.
+  - Limites: 1000 documentos, 1 MB e 30 s. O proxy acrescenta um `$limit` ao fim de cada pipeline.
 - Log de auditoria só de inclusão, com cada chamada, permitida ou negada. Cada escrita registra a sessão de 2FA que a autorizou.
 
 ## Escrita com 2FA
@@ -36,6 +42,11 @@ A LLM nunca vê host, usuário ou senha: ela pede por **ambiente** e **fonte**, 
   - `UPDATE` e `DELETE` precisam de `WHERE`.
   - `REPLACE`, DDL (`DROP`, `ALTER`, `CREATE`, `TRUNCATE`, `RENAME`), `GRANT`, `LOAD DATA` e `CALL` são sempre negados.
   - A escrita roda numa transação. Se alterar mais linhas que o limite do ambiente (padrão 100), o proxy desfaz e nega. Linhas alteradas por `ON DELETE CASCADE` ou por triggers não entram na conta do MySQL.
+- Regras da escrita no MongoDB (`mongodb_insert`, `mongodb_update`, `mongodb_delete`):
+  - Update e delete precisam de filtro não vazio.
+  - Update só com operadores de campo (`$set`, `$unset`, `$inc`, `$mul`, `$min`, `$max`, `$rename`, `$currentDate`, `$push`, `$addToSet`, `$pull`, `$pullAll`, `$pop`). Substituição de documento, update com pipeline e upsert são negados.
+  - Insert aceita no máximo o limite do ambiente em documentos por chamada. Campos começando com `$` são negados.
+  - Limite sem transação: o proxy busca os `_id` que o filtro alcança, até o limite mais um. Se passar do limite, nada é escrito. Se não passar, a escrita usa o filtro **e** a lista de `_id`, então nunca toca mais documentos que o limite, mesmo que outros passem a casar com o filtro no meio do caminho.
 
 ## Skills em markdown
 
@@ -88,6 +99,7 @@ Abra http://127.0.0.1:7878. Na primeira vez você cria a senha de administrador.
 ## Uso
 
 1. **Conexões:** cadastre host, porta, usuário, banco e senha. Use "Testar conexão" para conferir.
+   - MongoDB: porta 0 usa `mongodb+srv` (Atlas). O campo Opções aceita uma lista fechada de opções da URI, como `authSource=admin&replicaSet=rs0`. A senha nunca entra na URI.
 2. **Ambientes:** dê um nome (ex.: `prod`), marque as conexões e liste as tabelas liberadas, uma por linha:
    ```
    campaigns: uma linha por campanha; brand_id liga em brands
@@ -100,6 +112,5 @@ Prefira cadastrar um usuário de banco só de leitura. O proxy já barra escrita
 
 ## Próximas fases
 
-3. MongoDB.
 4. Qdrant.
 5. Mascaramento de colunas sensíveis.

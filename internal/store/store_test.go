@@ -120,3 +120,28 @@ func TestStore_EnvironmentDefaultsTheAffectedRowsCap(t *testing.T) {
 	env, _ = s.Environment(ctx, id)
 	assert.Equal(t, 5, env.MaxAffectedRows)
 }
+
+func TestStore_MongoOptionsAndSRV(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	mongo := Connection{Name: "social", Kind: KindMongoDB, Host: "cluster.example.net", Port: 0, Database: "social", TLS: TLSVerify, Options: "authSource=admin&replicaSet=rs0"}
+
+	id, err := s.SaveConnection(ctx, mongo, nil)
+	require.NoError(t, err)
+	got, err := s.Connection(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, "authSource=admin&replicaSet=rs0", got.Options)
+	assert.Equal(t, 0, got.Port, "port 0 is mongodb+srv")
+
+	bad := mongo
+	bad.Name, bad.Options = "bad", "tlsInsecure=true"
+	_, err = s.SaveConnection(ctx, bad, nil)
+	assert.ErrorContains(t, err, "not allowed", "an option off the allow list is refused")
+
+	mysql := Connection{Name: "appdb", Kind: KindMySQL, Host: "h", Port: 0, TLS: TLSVerify}
+	_, err = s.SaveConnection(ctx, mysql, nil)
+	assert.Error(t, err, "port 0 is only for MongoDB")
+	mysql.Port, mysql.Options = 3306, "authSource=admin"
+	_, err = s.SaveConnection(ctx, mysql, nil)
+	assert.ErrorContains(t, err, "only for MongoDB")
+}

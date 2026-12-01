@@ -5,6 +5,7 @@ package mcpserver
 import (
 	"context"
 	"crypto/subtle"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -20,7 +21,10 @@ Every call names an environment and a source. Anything outside the configured sc
 do not try to work around a denial, tell the user which permission is missing instead.
 Writes need a source in write mode and a 2FA unlock of the environment, valid for one hour. When a write
 is denied for lack of an unlock, ask the user to run "! dsp unlock <environment> <code>" themselves.
-Never ask the user for a 2FA code and never type one.`
+Never ask the user for a 2FA code and never type one.
+MongoDB tools take filters, projections, sorts, pipelines and documents as Extended JSON text, for example
+{"_id": {"$oid": "..."}} or {"createdAt": {"$gte": {"$date": "2026-01-01T00:00:00Z"}}}. Operators and
+stages outside a safe allow list ($where, $function, $out, $merge, ...) are denied.`
 
 type sourceInput struct {
 	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
@@ -56,6 +60,68 @@ type skillInput struct {
 
 type skillOutput struct {
 	Skill string `json:"skill"`
+}
+
+type collectionInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"MongoDB source name inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+}
+
+type findInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"MongoDB source name inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+	Filter      string `json:"filter,omitempty" jsonschema:"query filter as an Extended JSON object; empty matches every document"`
+	Projection  string `json:"projection,omitempty" jsonschema:"optional projection as an Extended JSON object"`
+	Sort        string `json:"sort,omitempty" jsonschema:"optional sort as an Extended JSON object, e.g. {\"createdAt\": -1}"`
+	Skip        int    `json:"skip,omitempty" jsonschema:"optional number of documents to skip"`
+	MaxRows     int    `json:"max_rows,omitempty" jsonschema:"optional cap on returned documents (server cap is 1000)"`
+}
+
+type aggregateInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"MongoDB source name inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+	Pipeline    string `json:"pipeline" jsonschema:"aggregation pipeline as an Extended JSON array; $lookup, $unionWith and $graphLookup only reach collections in scope"`
+	MaxRows     int    `json:"max_rows,omitempty" jsonschema:"optional cap on returned documents (server cap is 1000)"`
+}
+
+type countInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"MongoDB source name inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+	Filter      string `json:"filter,omitempty" jsonschema:"query filter as an Extended JSON object; empty counts every document"`
+}
+
+type insertInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"MongoDB source in write mode inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+	Documents   string `json:"documents" jsonschema:"documents to insert as an Extended JSON array, at most the environment cap"`
+}
+
+type updateInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"MongoDB source in write mode inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+	Filter      string `json:"filter" jsonschema:"non-empty query filter as an Extended JSON object"`
+	Update      string `json:"update" jsonschema:"update operators as an Extended JSON object, e.g. {\"$set\": {\"status\": \"done\"}}"`
+}
+
+type deleteInput struct {
+	Environment string `json:"environment" jsonschema:"environment name, from list_environments"`
+	Source      string `json:"source" jsonschema:"MongoDB source in write mode inside the environment"`
+	Collection  string `json:"collection" jsonschema:"collection in the environment scope"`
+	Filter      string `json:"filter" jsonschema:"non-empty query filter as an Extended JSON object"`
+}
+
+type countOutput struct {
+	Count int64 `json:"count"`
+}
+
+type collectionsOutput struct {
+	Collections []string `json:"collections"`
 }
 
 type tableInput struct {
@@ -121,7 +187,61 @@ func NewServer(g *gateway.Gateway, version string) *mcp.Server {
 			return nil, executeOutput{AffectedRows: affected}, err
 		})
 
+	addMongoTools(s, g)
 	return s
+}
+
+func addMongoTools(s *mcp.Server, g *gateway.Gateway) {
+	mcp.AddTool(s, &mcp.Tool{Name: "mongodb_list_collections", Description: "List the collections a MongoDB source exposes in the environment."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in sourceInput) (*mcp.CallToolResult, collectionsOutput, error) {
+			names, err := g.MongoListCollections(ctx, in.Environment, in.Source)
+			if names == nil {
+				names = []string{}
+			}
+			return nil, collectionsOutput{Collections: names}, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "mongodb_describe_collection", Description: fmt.Sprintf("Infer the fields of one collection in scope from a random sample of %d documents: each field path with its types and how many sampled documents had it.", gateway.SampleSize)},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in collectionInput) (*mcp.CallToolResult, *gateway.CollectionView, error) {
+			view, err := g.MongoDescribeCollection(ctx, in.Environment, in.Source, in.Collection)
+			return nil, view, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "mongodb_find", Description: "Run one find on a collection in scope. Only allow-listed query operators pass ($where and JavaScript are denied). Results are capped at 1000 documents and 1 MB, in relaxed Extended JSON."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in findInput) (*mcp.CallToolResult, *source.Documents, error) {
+			res, err := g.MongoFind(ctx, in.Environment, in.Source, in.Collection, in.Filter, in.Projection, in.Sort, in.Skip, in.MaxRows)
+			return nil, res, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "mongodb_aggregate", Description: "Run one read-only aggregation pipeline on a collection in scope. $out, $merge, $function, $accumulator and server introspection stages are denied; joined collections must be in scope. Results are capped at 1000 documents and 1 MB."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in aggregateInput) (*mcp.CallToolResult, *source.Documents, error) {
+			res, err := g.MongoAggregate(ctx, in.Environment, in.Source, in.Collection, in.Pipeline, in.MaxRows)
+			return nil, res, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "mongodb_count", Description: "Count the documents of a collection in scope that match a filter."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in countInput) (*mcp.CallToolResult, countOutput, error) {
+			n, err := g.MongoCount(ctx, in.Environment, in.Source, in.Collection, in.Filter)
+			return nil, countOutput{Count: n}, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "mongodb_insert", Description: "Insert documents into a collection of a MongoDB source in write mode. Needs the environment unlocked by the user's 2FA (one hour); at most the environment's cap of documents per call."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in insertInput) (*mcp.CallToolResult, executeOutput, error) {
+			n, err := g.MongoInsert(ctx, in.Environment, in.Source, in.Collection, in.Documents)
+			return nil, executeOutput{AffectedRows: n}, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "mongodb_update", Description: "Apply field update operators ($set, $unset, $inc, $push, ...) to the documents a non-empty filter matches, on a source in write mode. Needs the 2FA unlock. If the filter matches more documents than the environment's cap, nothing is written. Replacements, pipeline updates and upserts are denied."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in updateInput) (*mcp.CallToolResult, executeOutput, error) {
+			n, err := g.MongoUpdate(ctx, in.Environment, in.Source, in.Collection, in.Filter, in.Update)
+			return nil, executeOutput{AffectedRows: n}, err
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "mongodb_delete", Description: "Delete the documents a non-empty filter matches, on a source in write mode. Needs the 2FA unlock. If the filter matches more documents than the environment's cap, nothing is deleted."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in deleteInput) (*mcp.CallToolResult, executeOutput, error) {
+			n, err := g.MongoDelete(ctx, in.Environment, in.Source, in.Collection, in.Filter)
+			return nil, executeOutput{AffectedRows: n}, err
+		})
 }
 
 // Handler serves the MCP server over streamable HTTP behind a bearer token. The SDK also rejects

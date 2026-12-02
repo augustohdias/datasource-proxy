@@ -19,6 +19,7 @@ textarea{min-height:110px;font-size:13px}
 label.check{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}label.check input:not(.chk){width:auto}
 input.chk{appearance:none;-webkit-appearance:none;width:18px;height:18px;min-width:18px;min-height:18px;padding:0;margin:0;border:2px solid var(--fg);background:var(--bg);display:inline-grid;place-content:center;cursor:pointer;flex:none}
 input.chk:checked{background:var(--fg)}input.chk:checked::after{content:"";width:8px;height:8px;background:var(--bg)}
+fieldset.source:not(:has(input.src:checked))>:not(legend){display:none}fieldset.source:not(:has(input.src:checked)){padding-bottom:0;border-bottom-width:0;border-left-width:0;border-right-width:0}legend label.check{margin:0;min-height:36px}
 .picker,.pall{margin-top:8px}.pall{display:none;border:2px solid var(--line);padding:14px 16px}
 fieldset:has(input.all:checked) .picker{display:none}fieldset:has(input.all:checked) .pall{display:block}
 .pbox{border:2px solid var(--line)}

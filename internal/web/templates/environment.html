@@ -8,7 +8,7 @@
 <small>Uma escrita que altere mais linhas que isso é desfeita e negada.</small>
 <h2 style="margin-top:20px">Fontes</h2>
 <p class="muted">Marque as conexões deste ambiente.</p>
-{{range .Connections}}<fieldset><legend><label style="display:inline;margin:0"><input type="checkbox" name="source" value="{{.ID}}" style="width:auto" {{if hasSource $env .ID}}checked{{end}}> {{.Name}} <small>({{.Kind}}{{if .Database}} · {{.Database}}{{end}})</small></label></legend>
+{{range .Connections}}<fieldset class="source"><legend><label class="check"><input type="checkbox" class="chk src" name="source" value="{{.ID}}" {{if hasSource $env .ID}}checked{{end}}> {{.Name}} <small>({{.Kind}}{{if .Database}} · {{.Database}}{{end}})</small></label></legend>
 <label>Modo</label><select name="mode_{{.ID}}">
 <option value="read" {{if eq (sourceMode $env .ID) "read"}}selected{{end}}>Somente leitura</option>
 <option value="write" {{if eq (sourceMode $env .ID) "write"}}selected{{end}}>Leitura e escrita (exige liberação com 2FA)</option></select>

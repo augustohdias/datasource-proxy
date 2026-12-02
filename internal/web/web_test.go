@@ -102,6 +102,28 @@ func TestWeb_RefusesCrossOriginPost(t *testing.T) {
 
 	assert.Equal(t, http.StatusForbidden, post(h, "/setup", form, nil, "http://evil.example").Code)
 	assert.Equal(t, http.StatusForbidden, post(h, "/setup", form, nil, "").Code)
+	assert.Equal(t, http.StatusForbidden, post(h, "/setup", form, nil, "null").Code)
+}
+
+// fetchPost sends a form the way a current browser does, with Sec-Fetch-Site and, under
+// no-referrer, "Origin: null".
+func fetchPost(h http.Handler, site string, form url.Values) int {
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7878/setup", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "null")
+	req.Header.Set("Sec-Fetch-Site", site)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+func TestWeb_SecFetchSiteDecides(t *testing.T) {
+	h, _ := newTestServer(t)
+	form := url.Values{"password": {"a-long-enough-password"}, "confirm": {"a-long-enough-password"}}
+
+	assert.Equal(t, http.StatusForbidden, fetchPost(h, "cross-site", form))
+	assert.Equal(t, http.StatusForbidden, fetchPost(h, "same-site", form), "another port on localhost is another origin")
+	assert.NotEqual(t, http.StatusForbidden, fetchPost(h, "same-origin", form), "the setup form of the page itself")
 }
 
 func TestWeb_SetupLoginAndProtectedPages(t *testing.T) {

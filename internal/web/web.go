@@ -117,23 +117,26 @@ func localOnly(next http.Handler) http.Handler {
 				http.Error(w, "the API only answers the dsp command line", http.StatusForbidden)
 				return
 			}
-		} else if r.Method == http.MethodPost {
-			origin := r.Header.Get("Origin")
-			if origin == "" {
-				http.Error(w, "missing origin", http.StatusForbidden)
-				return
-			}
-			u, err := url.Parse(origin)
-			if err != nil || u.Host != r.Host {
-				http.Error(w, "cross-origin request", http.StatusForbidden)
-				return
-			}
+		} else if r.Method == http.MethodPost && !sameOrigin(r) {
+			http.Error(w, "cross-origin request", http.StatusForbidden)
+			return
 		}
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		// same-origin, not no-referrer: with no-referrer browsers send "Origin: null" on their own forms.
+		w.Header().Set("Referrer-Policy", "same-origin")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// sameOrigin tells a POST from this site's own pages. Browsers send Sec-Fetch-Site, which a page
+// cannot forge; without it (an older browser) the Origin must name this host.
+func sameOrigin(r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
+		return site == "same-origin" || site == "none"
+	}
+	u, err := url.Parse(r.Header.Get("Origin"))
+	return err == nil && u.Host != "" && u.Host == r.Host
 }
 
 func isLocalHost(hostport string) bool {

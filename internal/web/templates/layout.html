@@ -2,27 +2,33 @@
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · datasource-proxy</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--fg:#1d2330;--muted:#667085;--line:#e4e7ec;--accent:#3b5bdb;--danger:#c92a2a;--ok:#2b8a3e}
-@media (prefers-color-scheme:dark){:root{--bg:#111418;--card:#1a1f26;--fg:#e6e8eb;--muted:#9aa4b2;--line:#2a313b;--accent:#748ffc;--danger:#ff6b6b;--ok:#69db7c}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-header{display:flex;gap:16px;align-items:center;padding:12px 24px;border-bottom:1px solid var(--line);background:var(--card)}
-header a{color:var(--fg);text-decoration:none}header .brand{font-weight:600;margin-right:auto}
+:root{--bg:#fff;--fg:#000;--muted:#555;--line:#000}
+*{box-sizing:border-box;border-radius:0!important}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 "DepartureMono Nerd Font Mono","DepartureMono Nerd Font","Departure Mono","Share Tech Mono","JetBrains Mono",ui-monospace,monospace;-webkit-font-smoothing:none}
+header{display:flex;gap:20px;align-items:center;padding:12px 24px;border-bottom:2px solid var(--line);background:var(--bg);text-transform:uppercase;letter-spacing:.04em}
+header a{color:var(--fg);text-decoration:none}header a:hover{background:var(--fg);color:var(--bg)}header .brand{font-weight:700;margin-right:auto}
 main{max-width:960px;margin:24px auto;padding:0 16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;margin-bottom:20px}
-h1{font-size:22px;margin:0 0 16px}h2{font-size:17px;margin:0 0 12px}
-label{display:block;font-weight:500;margin:12px 0 4px}small,.muted{color:var(--muted)}
-input,select,textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
-textarea{min-height:110px;font-family:ui-monospace,monospace;font-size:13px}
+.card{background:var(--bg);border:2px solid var(--line);padding:20px;margin-bottom:20px}
+h1{font-size:20px;margin:0 0 16px;text-transform:uppercase;letter-spacing:.04em}h2{font-size:16px;margin:0 0 12px;text-transform:uppercase}
+label{display:block;font-weight:700;margin:14px 0 4px}small,.muted{color:var(--muted)}
+input,select,textarea{width:100%;padding:8px 10px;border:2px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;appearance:none;-webkit-appearance:none}
+input[type=checkbox]{appearance:auto;-webkit-appearance:auto;accent-color:#000}
+input:focus,select:focus,textarea:focus,button:focus{outline:3px solid var(--fg);outline-offset:2px}
+textarea{min-height:110px;font-size:13px}
 .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
-button,.btn{display:inline-block;padding:8px 14px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;font:inherit;cursor:pointer;text-decoration:none}
-button.secondary,.btn.secondary{background:transparent;color:var(--accent)}button.danger{background:transparent;border-color:var(--danger);color:var(--danger)}
+button,.btn{display:inline-block;padding:8px 16px;border:2px solid var(--fg);background:var(--fg);color:var(--bg);font:inherit;text-transform:uppercase;letter-spacing:.04em;cursor:pointer;text-decoration:none}
+button:hover,.btn:hover{background:var(--bg);color:var(--fg)}
+button.secondary,.btn.secondary,button.danger{background:var(--bg);color:var(--fg)}
+button.secondary:hover,.btn.secondary:hover,button.danger:hover{background:var(--fg);color:var(--bg)}
+button.danger{border-style:double;border-width:4px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}form.inline{display:inline}
-table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
-.flash{padding:10px 14px;border-radius:6px;margin-bottom:16px;border:1px solid var(--ok);color:var(--ok)}
-.error{padding:10px 14px;border-radius:6px;margin-bottom:16px;border:1px solid var(--danger);color:var(--danger)}
-.tag{font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line)}.tag.deny{color:var(--danger);border-color:var(--danger)}.tag.allow{color:var(--ok);border-color:var(--ok)}
-code,pre{font-family:ui-monospace,monospace;font-size:13px}pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;overflow-x:auto;white-space:pre-wrap;word-break:break-all}
-fieldset{border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:12px 0}legend{padding:0 6px;font-weight:600}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}th{text-transform:uppercase;border-bottom-width:2px}
+.flash{padding:10px 14px;margin-bottom:16px;border:2px solid var(--fg)}
+.error{padding:10px 14px;margin-bottom:16px;border:2px solid var(--fg);background:var(--fg);color:var(--bg)}
+.tag{font-size:12px;padding:1px 8px;border:2px solid var(--fg);text-transform:uppercase}.tag.deny{background:var(--fg);color:var(--bg)}.tag.allow{background:var(--bg);color:var(--fg)}
+code,pre{font-family:inherit;font-size:13px}pre{background:var(--bg);border:2px solid var(--line);padding:10px;overflow-x:auto;white-space:pre-wrap;word-break:break-all}
+fieldset{border:2px solid var(--line);padding:12px 16px;margin:12px 0}legend{padding:0 6px;font-weight:700;text-transform:uppercase}
+img{image-rendering:pixelated}
 </style></head><body>{{end}}
 
 {{define "nav"}}<header><a class="brand" href="/">datasource-proxy</a><a href="/">Painel</a><a href="/unlock">Liberar escrita</a><a href="/skills">Skills</a><a href="/audit">Auditoria</a><a href="/2fa">2FA</a>

@@ -95,7 +95,7 @@ Cada arquivo `.md` começa com um cabeçalho:
 ---
 collection: campaigns     # ou table:
 environment: prod
-database: db-appdb-prod # opcional; se vier, precisa ser o banco da conexão
+database: db-app-prod # opcional; se vier, precisa ser o banco da conexão
 ---
 O que a tabela guarda, como liga nas outras, quais filtros usar.
 ```

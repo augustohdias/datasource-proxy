@@ -1,7 +1,7 @@
 ---
 collection: campaigns
 environment: prod
-database: db-appdb-prod
+database: db-app-prod
 ---
 Uma linha por campanha.
 

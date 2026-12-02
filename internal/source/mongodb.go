@@ -73,7 +73,15 @@ func mongoURI(c store.Connection) (string, url.Values, error) {
 	if c.Port == 0 {
 		u.Scheme, u.Host = "mongodb+srv", c.Host
 	}
+	// Without an authSource the user lives in the database, except on SRV hosts: Atlas and the
+	// like publish authSource=admin in the TXT record, which the explicit credential would override.
 	authSource := q.Get("authSource")
+	if authSource == "" {
+		authSource = c.Database
+		if c.Port == 0 {
+			authSource = "admin"
+		}
+	}
 	mechanism := q.Get("authMechanism")
 	q.Del("authSource")
 	q.Del("authMechanism")
@@ -97,11 +105,7 @@ func (p *MongoPool) client(ctx context.Context, c store.Connection) (*mongo.Clie
 		if err != nil {
 			return nil, fmt.Errorf("opening the connection secret: %w", err)
 		}
-		source := auth.Get("authSource")
-		if source == "" {
-			source = c.Database
-		}
-		opts.SetAuth(options.Credential{Username: c.Username, Password: password, AuthSource: source, AuthMechanism: auth.Get("authMechanism")})
+		opts.SetAuth(options.Credential{Username: c.Username, Password: password, AuthSource: auth.Get("authSource"), AuthMechanism: auth.Get("authMechanism")})
 	}
 	cl, err := mongo.Connect(opts)
 	if err != nil {

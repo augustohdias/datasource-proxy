@@ -24,9 +24,13 @@ func TestMongoURI_KeepsCredentialsOut(t *testing.T) {
 	assert.Equal(t, "mongodb://db.local:27017/social?replicaSet=rs0&tls=true&tlsInsecure=true", uri)
 	assert.Equal(t, "admin", auth.Get("authSource"))
 
-	uri, _, err = mongoURI(store.Connection{Host: "cluster.example.net", Port: 0, Database: "social", TLS: store.TLSVerify})
+	uri, auth, err = mongoURI(store.Connection{Host: "cluster.example.net", Port: 0, Database: "social", TLS: store.TLSVerify})
 	require.NoError(t, err)
 	assert.Equal(t, "mongodb+srv://cluster.example.net/social?tls=true", uri)
+	assert.Equal(t, "admin", auth.Get("authSource"), "an SRV host keeps its users in admin, as Atlas does")
+
+	_, auth, _ = mongoURI(store.Connection{Host: "db.local", Port: 27017, Database: "social", TLS: store.TLSOff})
+	assert.Equal(t, "social", auth.Get("authSource"))
 }
 
 // TestMongoPool_AgainstAServer runs with DSP_TEST_MONGO=host:port, e.g. a throwaway container:

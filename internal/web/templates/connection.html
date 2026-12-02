@@ -9,7 +9,7 @@
 <option value="qdrant" {{if eq .Kind "qdrant"}}selected{{end}}>Qdrant</option></select></div></div>
 <div class="row"><div><label>Host</label><input name="host" value="{{.Host}}" required></div>
 <div><label>Porta</label><input name="port" type="number" min="0" max="65535" value="{{.Port}}" required>
-<small>MongoDB: porta 0 usa mongodb+srv (Atlas).</small></div></div>
+<small>MongoDB: porta 0 usa mongodb+srv (Atlas), com TLS e authSource=admin.</small></div></div>
 <div class="row"><div><label>Usuário</label><input name="username" value="{{.Username}}" autocomplete="off"></div>
 <div><label>Banco</label><input name="database" value="{{.Database}}"></div></div>
 <label>Senha</label><input type="password" name="password" autocomplete="new-password" placeholder="{{if .HasSecret}}guardada — deixe vazio para manter{{else}}nenhuma guardada{{end}}">

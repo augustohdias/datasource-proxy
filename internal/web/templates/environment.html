@@ -12,14 +12,23 @@
 <label>Modo</label><select name="mode_{{.ID}}">
 <option value="read" {{if eq (sourceMode $env .ID) "read"}}selected{{end}}>Somente leitura</option>
 <option value="write" {{if eq (sourceMode $env .ID) "write"}}selected{{end}}>Leitura e escrita (exige liberação com 2FA)</option></select>
-{{$plural := "coleções"}}{{$obj := "coleção"}}{{if eq .Kind "mysql"}}{{$plural = "tabelas"}}{{$obj = "tabela"}}{{end}}{{$id := .ID}}
-<label class="check"><input type="checkbox" class="all" name="all_{{.ID}}" {{if allObjects $env .ID}}checked{{end}}> Todas as {{$plural}}</label>
-<div class="picker"><label>{{if eq .Kind "mysql"}}Tabelas visíveis{{else}}Coleções visíveis{{end}}</label>
-<input type="search" class="pick" data-source="{{.ID}}" list="objs_{{.ID}}" autocomplete="off" placeholder="Buscar {{$obj}}…">
-<datalist id="objs_{{.ID}}">{{range .Available}}<option value="{{.}}">{{end}}</datalist>
-{{if .ListError}}<small>Não deu para listar as {{$plural}} ({{.ListError}}). Digite o nome e tecle Enter.</small>{{end}}
-<div class="chips" id="chips_{{.ID}}">{{range pickedObjects $env .ID}}<span class="chip"><input type="hidden" name="objects_{{$id}}" value="{{.}}">{{.}}<button type="button" class="remove" title="Remover">×</button></span>{{end}}</div>
-<small>Sem nenhuma na lista, nada é liberado.</small></div>
+{{$plural := "coleções"}}{{$obj := "coleção"}}{{if eq .Kind "mysql"}}{{$plural = "tabelas"}}{{$obj = "tabela"}}{{end}}{{$id := .ID}}{{$rows := objectRows $env .}}
+<label class="check allpick"><input type="checkbox" class="chk all" name="all_{{.ID}}" {{if allObjects $env .ID}}checked{{end}}> Todas as {{$plural}} <small>— inclui as que forem criadas depois</small></label>
+<div class="picker" data-total="{{len .Available}}" data-noun="{{$plural}}">
+<div class="pbox">
+<div class="psearch"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="2" y="2" width="10" height="10"></rect><path d="M12 12l4 4"></path></svg>
+<input type="search" class="pq" placeholder="Buscar {{$obj}}" aria-label="Buscar {{$obj}}" autocomplete="off" spellcheck="false"><span class="pcount"></span></div>
+<div class="plist">{{range $rows}}<label class="prow"><input class="chk" type="checkbox" name="objects_{{$id}}" value="{{.Name}}" {{if .Checked}}checked{{end}}><span class="pname">{{.Name}}</span><span class="tag">liberada</span></label>{{end}}
+<div class="pempty" hidden>Nenhuma {{$obj}} com “<span></span>”.</div></div>
+<div class="pfoot"><button type="button" class="psel">Marcar visíveis</button><button type="button" class="secondary pclear">Limpar</button>
+<small>{{if .ListError}}não deu para listar: {{.ListError}}{{else}}lista lida do datasource · {{len .Available}} {{$plural}}{{end}}</small></div>
+{{if .ListError}}<div class="padd"><input type="text" class="pnew" placeholder="Digite o nome e tecle Enter" aria-label="Adicionar {{$obj}} pelo nome" data-source="{{.ID}}" autocomplete="off"></div>{{end}}
+</div>
+<div class="plabel">Liberadas (<span class="pn">0</span>)</div>
+<div class="chips"></div>
+<div class="pnone">Nenhuma {{$obj}} marcada: a LLM não vê nada desta fonte.</div>
+</div>
+<div class="pall">Todas as {{$plural}}{{if .Available}} ({{len .Available}} hoje){{end}} ficam visíveis. Desmarque para escolher uma a uma.</div>
 <label>Campos protegidos <small>(um por linha: tabela.coluna, coleção.campo.subcampo ou *.campo)</small></label>
 <textarea name="protected_{{.ID}}" placeholder="creators.email&#10;*.cpf">{{sourceProtected $env .ID}}</textarea>
 <small>A LLM nunca lê nem filtra por esses campos. MySQL: qualquer uso da coluna e <code>SELECT *</code> na tabela são negados. MongoDB e Qdrant: o campo some dos resultados, e filtros de contagem e escrita sobre ele são negados.</small>

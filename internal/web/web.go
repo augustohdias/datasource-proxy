@@ -67,7 +67,7 @@ func New(s *store.Store, u *unlock.Manager, hooks Hooks) (*Server, error) {
 		"hasSource":       hasSource,
 		"sourceMode":      sourceMode,
 		"allObjects":      allObjects,
-		"pickedObjects":   pickedObjects,
+		"objectRows":      objectRows,
 		"sourceProtected": sourceProtected,
 		"mongoURI":        store.MongoURI,
 	}).ParseFS(templatesFS, "templates/*.html")
@@ -585,16 +585,35 @@ func allObjects(e store.Environment, connID int64) bool {
 	return false
 }
 
-// pickedObjects lists the objects picked one by one.
-func pickedObjects(e store.Environment, connID int64) []string {
-	s, _ := findSource(e, connID)
-	var out []string
-	for _, o := range s.Objects {
+// objectRow is one table or collection in the picker of a source.
+type objectRow struct {
+	Name    string
+	Checked bool
+}
+
+// objectRows lists what the datasource has, plus any picked object it no longer lists (or every
+// picked one when the listing failed), so a save never drops a choice the user cannot see.
+func objectRows(e store.Environment, c connectionObjects) []objectRow {
+	src, _ := findSource(e, c.ID)
+	picked := map[string]bool{}
+	for _, o := range src.Objects {
 		if o.Name != "*" {
-			out = append(out, o.Name)
+			picked[strings.ToLower(o.Name)] = true
 		}
 	}
-	return out
+	seen := map[string]bool{}
+	var rows []objectRow
+	for _, name := range c.Available {
+		seen[strings.ToLower(name)] = true
+		rows = append(rows, objectRow{Name: name, Checked: picked[strings.ToLower(name)]})
+	}
+	for _, o := range src.Objects {
+		if o.Name != "*" && !seen[strings.ToLower(o.Name)] {
+			rows = append(rows, objectRow{Name: o.Name, Checked: true})
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool { return strings.ToLower(rows[i].Name) < strings.ToLower(rows[j].Name) })
+	return rows
 }
 
 // --- audit ---

@@ -206,8 +206,9 @@ func TestWeb_SavesAnEnvironmentWithScope(t *testing.T) {
 	assert.Equal(t, []store.EnvObject{{Name: "campaigns"}, {Name: "creator_groups"}}, env.Sources[0].Objects)
 
 	page := get(h, "/environments/"+strconv.FormatInt(env.ID, 10), session).Body.String()
-	assert.Contains(t, page, `<option value="brands"><option value="campaigns"><option value="creator_groups">`, "the picker offers what the datasource has")
-	assert.Contains(t, page, `<input type="hidden" name="objects_1" value="creator_groups">`)
+	assert.Contains(t, page, `name="objects_1" value="brands" >`, "the picker lists what the datasource has")
+	assert.Contains(t, page, `name="objects_1" value="campaigns" checked>`)
+	assert.Contains(t, page, `name="objects_1" value="creator_groups" checked>`)
 	assert.NotContains(t, page, `name="all_1" checked`)
 
 	rec = post(h, "/environments", url.Values{
@@ -365,4 +366,13 @@ func TestWeb_QdrantConnectionTakesHostPortAndAPIKey(t *testing.T) {
 	secret, _ = st.Secret(t.Context(), c)
 	assert.Equal(t, 6334, c.Port)
 	assert.Equal(t, "the-key", secret, "an empty API key keeps the stored one")
+}
+
+func TestObjectRows_KeepsPickedObjectsTheDatasourceNoLongerLists(t *testing.T) {
+	env := store.Environment{Sources: []store.EnvSource{{ConnectionID: 1, Objects: []store.EnvObject{{Name: "Campaigns"}, {Name: "old_table"}}}}}
+	rows := objectRows(env, connectionObjects{Connection: store.Connection{ID: 1}, Available: []string{"brands", "campaigns"}})
+	assert.Equal(t, []objectRow{{Name: "brands"}, {Name: "campaigns", Checked: true}, {Name: "old_table", Checked: true}}, rows)
+
+	rows = objectRows(env, connectionObjects{Connection: store.Connection{ID: 1}, ListError: "timeout"})
+	assert.Equal(t, []objectRow{{Name: "Campaigns", Checked: true}, {Name: "old_table", Checked: true}}, rows, "a failed listing still shows what is picked")
 }

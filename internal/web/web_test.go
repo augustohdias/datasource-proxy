@@ -318,3 +318,33 @@ func TestWeb_MongoConnectionFromAConnectionString(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "needs the database")
 	assert.NotContains(t, rec.Body.String(), "other@", "a refused string is not echoed back")
 }
+
+func TestWeb_QdrantConnectionTakesHostPortAndAPIKey(t *testing.T) {
+	h, st, u := newTestServerWithUnlock(t)
+	origin := "http://127.0.0.1:7878"
+	rec := post(h, "/setup", url.Values{"password": {"a-long-enough-password"}, "confirm": {"a-long-enough-password"}}, nil, origin)
+	session := sessionFrom(rec)
+	enroll(t, u)
+
+	rec = post(h, "/connections", url.Values{
+		"name": {"vectors"}, "kind": {"qdrant"}, "host": {"xyz.cloud.qdrant.io"}, "port": {""}, "tls": {"verify"},
+		"username": {"left-over"}, "database": {"left-over"}, "password": {"not-this"}, "api_key": {"the-key"},
+	}, session, origin)
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+
+	c, err := st.Connection(t.Context(), 1)
+	require.NoError(t, err)
+	assert.Equal(t, 6333, c.Port)
+	assert.Empty(t, c.Username, "fields hidden for Qdrant are not saved")
+	assert.Empty(t, c.Database)
+	secret, err := st.Secret(t.Context(), c)
+	require.NoError(t, err)
+	assert.Equal(t, "the-key", secret)
+
+	rec = post(h, "/connections", url.Values{"id": {"1"}, "name": {"vectors"}, "kind": {"qdrant"}, "host": {"xyz.cloud.qdrant.io"}, "port": {"6334"}, "tls": {"verify"}}, session, origin)
+	require.Equal(t, http.StatusSeeOther, rec.Code)
+	c, _ = st.Connection(t.Context(), 1)
+	secret, _ = st.Secret(t.Context(), c)
+	assert.Equal(t, 6334, c.Port)
+	assert.Equal(t, "the-key", secret, "an empty API key keeps the stored one")
+}

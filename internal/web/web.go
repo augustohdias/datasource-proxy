@@ -345,8 +345,21 @@ func (s *Server) saveConnection(w http.ResponseWriter, r *http.Request) {
 		Database: strings.TrimSpace(r.FormValue("database")), TLS: r.FormValue("tls"),
 		Options: strings.TrimSpace(r.FormValue("options")),
 	}
+	secretField := "password"
+	switch c.Kind {
+	case store.KindMySQL:
+		if c.Port == 0 {
+			c.Port = 3306
+		}
+	case store.KindQdrant:
+		// Qdrant has no user or database: host, port and the API key as the secret.
+		secretField, c.Username, c.Database, c.Options = "api_key", "", "", ""
+		if c.Port == 0 {
+			c.Port = 6333
+		}
+	}
 	var password *string
-	if pw := r.FormValue("password"); pw != "" {
+	if pw := r.FormValue(secretField); pw != "" {
 		password = &pw
 	}
 	if c.Kind == store.KindMongoDB {

@@ -39,7 +39,7 @@ A LLM nunca vê host, usuário ou senha: ela pede por **ambiente** e **fonte**, 
 - A liberação vale 1 hora, contada desde o desbloqueio. Usar a sessão não estende o prazo. Reiniciar o proxy encerra todas as sessões.
 - Formas de liberar:
   - `dsp unlock <ambiente> <código>` no terminal. No chat do Claude Code ou no remote control: `! dsp unlock prod 123456`.
-  - A tela `/unlock` da interface. Quando a LLM tenta escrever num ambiente travado, o proxy abre essa tela no navegador, já com o ambiente escolhido (no máximo uma vez por minuto por ambiente; `dsp serve --open-unlock=false` desliga).
+  - A tela `/unlock` da interface.
   - Nome de ambiente com espaço vai entre aspas: `! dsp unlock 'Homologação - App' 123456`.
 - Formas de encerrar antes: `dsp lock <ambiente>` ou o botão "Encerrar" no painel. Para ver as sessões abertas: `dsp status`.
 - Cada código vale uma vez. Cinco códigos errados seguidos bloqueiam as liberações por 5 minutos.

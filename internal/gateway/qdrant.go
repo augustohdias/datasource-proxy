@@ -229,7 +229,7 @@ func (g *Gateway) qdrantWrite(ctx context.Context, envName, sourceName, coll str
 	}
 	session, ok := g.sessions.Active(envName)
 	if !ok {
-		return policy.QdrantPolicy{}, c, 0, g.writeLocked(envName)
+		return policy.QdrantPolicy{}, c, 0, WriteLocked(envName)
 	}
 	*sessionID = session.ID
 	p := policy.NewQdrantPolicy(scopeOf(src, c))

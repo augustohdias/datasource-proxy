@@ -12,7 +12,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -20,7 +19,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/augusto/datasource-proxy/internal/browser"
 	"github.com/augusto/datasource-proxy/internal/gateway"
 	"github.com/augusto/datasource-proxy/internal/mcpserver"
 	"github.com/augusto/datasource-proxy/internal/source"
@@ -92,7 +90,6 @@ func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	listen := fs.String("listen", "127.0.0.1:7878", "address to listen on (loopback only)")
 	dataDir := fs.String("data", defaultDataDir(), "directory for the configuration database")
-	openBrowser := fs.Bool("open-unlock", true, "open the unlock page in the browser when a write finds its environment locked")
 	_ = fs.Parse(args)
 
 	host, _, err := net.SplitHostPort(*listen)
@@ -128,12 +125,6 @@ func serve(args []string) error {
 	gw, err := gateway.New(st, mysqlPool, mongoPool, qdrantPool, sessions)
 	if err != nil {
 		return err
-	}
-	if *openBrowser {
-		opener := browser.NewOpener(time.Minute)
-		gw.OpenUnlock = func(env string) bool {
-			return opener.Open(env, "http://"+*listen+"/unlock?env="+url.QueryEscape(env))
-		}
 	}
 
 	mcpURL := "http://" + *listen + "/mcp"

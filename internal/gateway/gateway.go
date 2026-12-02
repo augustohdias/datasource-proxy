@@ -36,6 +36,10 @@ type Gateway struct {
 	sessions Sessions
 	policy   *policy.MySQLReadPolicy
 	limits   source.Limits
+
+	// OpenUnlock, when set, shows the user the unlock page of an environment a write found locked. It
+	// reports whether the page was opened.
+	OpenUnlock func(env string) bool
 }
 
 func New(s *store.Store, mysql MySQLRunner, mongo MongoRunner, qdrant QdrantRunner, sessions Sessions) (*Gateway, error) {
@@ -122,9 +126,22 @@ func (g *Gateway) MySQLQuery(ctx context.Context, envName, sourceName, statement
 	return g.mysql.QueryReadOnly(ctx, c, statement, limits)
 }
 
-// WriteLocked is the denial a write gets without an unlocked session: it tells the user what to run.
-func WriteLocked(env string) error {
-	return &policy.Denied{Reason: fmt.Sprintf("writes in %q need a 2FA unlock: ask the user to run `! dsp unlock %s <code>` (or open /unlock in the admin UI); never ask for the code itself", env, env)}
+// writeLocked is the denial a write gets without an unlocked session. It opens the unlock page when it
+// can and tells the model what the user has to do; the code itself never goes through the model.
+func (g *Gateway) writeLocked(env string) error {
+	command := "`! dsp unlock " + shellQuote(env) + " <code>`"
+	if g.OpenUnlock != nil && g.OpenUnlock(env) {
+		return &policy.Denied{Reason: fmt.Sprintf("writes in %q need a 2FA unlock: the unlock page is now open in the user's browser; ask the user to enter the code there (or run %s) and tell you when it is done, then retry; never ask for the code itself", env, command)}
+	}
+	return &policy.Denied{Reason: fmt.Sprintf("writes in %q need a 2FA unlock: ask the user to run %s (or open /unlock in the admin UI); never ask for the code itself", env, command)}
+}
+
+// shellQuote quotes a word for a POSIX shell, so names with spaces survive the copy and paste.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // MySQLExecute runs one write. It needs, in this order: a source in write mode, an unlocked session
@@ -146,7 +163,7 @@ func (g *Gateway) MySQLExecute(ctx context.Context, envName, sourceName, stateme
 	}
 	session, ok := g.sessions.Active(envName)
 	if !ok {
-		return 0, WriteLocked(envName)
+		return 0, g.writeLocked(envName)
 	}
 	sessionID = session.ID
 	if err := g.policy.CheckWrite(statement, scopeOf(src, c)); err != nil {

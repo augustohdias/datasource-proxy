@@ -168,6 +168,29 @@ func TestGateway_WriteNeedsWriteModeAndAnUnlock(t *testing.T) {
 	assert.Equal(t, "sess-1", log[0].Session, "the audit names the session that authorized the write")
 }
 
+func TestGateway_LockedWriteOpensTheUnlockPage(t *testing.T) {
+	ctx := context.Background()
+	g, s, _, _ := newTestGatewayWithSessions(t)
+	setWrite(t, s, 100)
+	var opened []string
+	g.OpenUnlock = func(env string) bool { opened = append(opened, env); return true }
+
+	_, err := g.MySQLExecute(ctx, "prod", "appdb", "UPDATE campaigns SET title = 'x' WHERE id = 1")
+	assert.True(t, policy.IsDenied(err))
+	assert.ErrorContains(t, err, "open in the user's browser")
+	assert.Equal(t, []string{"prod"}, opened)
+
+	g.OpenUnlock = func(string) bool { return false }
+	_, err = g.MySQLExecute(ctx, "prod", "appdb", "UPDATE campaigns SET title = 'x' WHERE id = 1")
+	assert.ErrorContains(t, err, "dsp unlock prod <code>", "without a browser the denial still says what to run")
+}
+
+func TestShellQuote(t *testing.T) {
+	assert.Equal(t, "prod", shellQuote("prod"))
+	assert.Equal(t, "'Homologação - App'", shellQuote("Homologação - App"))
+	assert.Equal(t, `'it'\''s'`, shellQuote("it's"))
+}
+
 func TestGateway_WritePolicyHoldsEvenUnlocked(t *testing.T) {
 	ctx := context.Background()
 	g, s, fake, sessions := newTestGatewayWithSessions(t)

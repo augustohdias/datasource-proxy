@@ -344,7 +344,7 @@ func (g *Gateway) mongoWrite(ctx context.Context, envName, sourceName, coll stri
 	}
 	session, ok := g.sessions.Active(envName)
 	if !ok {
-		return policy.MongoPolicy{}, c, 0, WriteLocked(envName)
+		return policy.MongoPolicy{}, c, 0, g.writeLocked(envName)
 	}
 	*sessionID = session.ID
 	p := policy.NewMongoPolicy(scopeOf(src, c))

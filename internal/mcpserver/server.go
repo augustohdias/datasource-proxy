@@ -20,7 +20,9 @@ Start with list_environments, then describe_environment to see each source's tab
 Every call names an environment and a source. Anything outside the configured scope is denied by design:
 do not try to work around a denial, tell the user which permission is missing instead.
 Writes need a source in write mode and a 2FA unlock of the environment, valid for one hour. When a write
-is denied for lack of an unlock, ask the user to run "! dsp unlock <environment> <code>" themselves.
+is denied for lack of an unlock, follow the denial: the proxy usually opens the unlock page in the user's
+browser, so ask the user to enter the code there (or run "! dsp unlock '<environment>' <code>") and retry
+once they confirm.
 Never ask the user for a 2FA code and never type one.
 MongoDB tools take filters, projections, sorts, pipelines and documents as Extended JSON text, for example
 {"_id": {"$oid": "..."}} or {"createdAt": {"$gte": {"$date": "2026-01-01T00:00:00Z"}}}. Operators and

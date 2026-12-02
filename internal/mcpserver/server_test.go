@@ -53,12 +53,10 @@ func newTestEndpoint(t *testing.T) *httptest.Server {
 	require.NoError(t, err)
 	_, err = st.SaveEnvironment(context.Background(), store.Environment{Name: "prod", Sources: []store.EnvSource{{ConnectionID: connID, Mode: store.ModeRead, Objects: []store.EnvObject{{Name: "campaigns"}}}}})
 	require.NoError(t, err)
-	_, err = st.SaveEnvironment(context.Background(), store.Environment{Name: "Homologação - App", MaxAffectedRows: 10, Sources: []store.EnvSource{{ConnectionID: connID, Mode: store.ModeWrite, Objects: []store.EnvObject{{Name: "campaigns"}}}}})
-	require.NoError(t, err)
 
 	gw, err := gateway.New(st, noMySQL{}, nil, nil, noSessions{})
 	require.NoError(t, err)
-	srv := httptest.NewServer(Handler(NewServer(gw, "test"), func() string { return "right-token" }))
+	srv := httptest.NewServer(Handler(NewServer(gw, nil, "test"), func() string { return "right-token" }))
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -108,12 +106,51 @@ func TestServer_ListsToolsAndDeniesAWrite(t *testing.T) {
 	assert.NotContains(t, text, "h:3306", "no connection detail leaks")
 }
 
-func TestServer_LockedWriteTellsTheUserWhatToRun(t *testing.T) {
-	srv := newTestEndpoint(t)
+// recordingMySQL accepts writes and keeps them.
+type recordingMySQL struct {
+	noMySQL
+	writes []string
+}
+
+func (m *recordingMySQL) ExecWrite(_ context.Context, _ store.Connection, sql string, _ int64, _ time.Duration) (int64, error) {
+	m.writes = append(m.writes, sql)
+	return 1, nil
+}
+
+// fakeUnlock opens a session for the code 123456.
+type fakeUnlock struct{ open map[string]bool }
+
+func (f *fakeUnlock) Active(env string) (unlock.Session, bool) {
+	return unlock.Session{ID: "s", Environment: env, Expires: time.Now().Add(time.Hour)}, f.open[env]
+}
+
+func (f *fakeUnlock) Unlock(_ context.Context, env, code string) (unlock.Session, error) {
+	if code != "123456" {
+		return unlock.Session{}, unlock.ErrInvalidCode
+	}
+	f.open[env] = true
+	return unlock.Session{ID: "s", Environment: env}, nil
+}
+
+func TestServer_LockedWriteAsksTheUserForTheCode(t *testing.T) {
 	ctx := context.Background()
-	execute := &mcp.CallToolParams{Name: "mysql_execute", Arguments: map[string]any{
-		"environment": "Homologação - App", "source": "appdb", "sql": "UPDATE campaigns SET title = 'x' WHERE id = 1",
-	}}
+	v, _ := vault.New(bytes.Repeat([]byte{1}, 32))
+	st, err := store.Open(filepath.Join(t.TempDir(), "dsp.db"), v)
+	require.NoError(t, err)
+	t.Cleanup(func() { st.Close() })
+	connID, err := st.SaveConnection(ctx, store.Connection{Name: "appdb", Kind: store.KindMySQL, Host: "h", Port: 3306, Database: "appdb", TLS: store.TLSVerify}, nil)
+	require.NoError(t, err)
+	_, err = st.SaveEnvironment(ctx, store.Environment{Name: "Homologação - App", MaxAffectedRows: 10, Sources: []store.EnvSource{{ConnectionID: connID, Mode: store.ModeWrite, Objects: []store.EnvObject{{Name: "campaigns"}}}}})
+	require.NoError(t, err)
+	mysql := &recordingMySQL{}
+	u := &fakeUnlock{open: map[string]bool{}}
+	gw, err := gateway.New(st, mysql, nil, nil, u)
+	require.NoError(t, err)
+	srv := httptest.NewServer(Handler(NewServer(gw, u, "test"), func() string { return "right-token" }))
+	t.Cleanup(srv.Close)
+
+	update := "UPDATE campaigns SET title = 'x' WHERE id = 1"
+	execute := &mcp.CallToolParams{Name: "mysql_execute", Arguments: map[string]any{"environment": "Homologação - App", "source": "appdb", "sql": update}}
 	connect := func(opts *mcp.ClientOptions) *mcp.ClientSession {
 		session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, opts).Connect(ctx, &mcp.StreamableClientTransport{
 			Endpoint: srv.URL, HTTPClient: &http.Client{Transport: bearer{token: "right-token"}},
@@ -122,20 +159,39 @@ func TestServer_LockedWriteTellsTheUserWhatToRun(t *testing.T) {
 		t.Cleanup(func() { session.Close() })
 		return session
 	}
+	answering := func(action, code string, asked *int) *mcp.ClientOptions {
+		return &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			*asked++
+			assert.Contains(t, req.Params.Message, "Homologação - App")
+			return &mcp.ElicitResult{Action: action, Content: map[string]any{"code": code}}, nil
+		}}
+	}
 
-	var shown []string
-	session := connect(&mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		shown = append(shown, req.Params.Message)
-		return &mcp.ElicitResult{Action: "accept"}, nil
-	}})
-	res, err := session.CallTool(ctx, execute)
+	res, err := connect(nil).CallTool(ctx, execute)
 	require.NoError(t, err)
-	assert.True(t, res.IsError, "the write stays denied")
-	require.Len(t, shown, 1, "the user sees the command without the model relaying it")
-	assert.Contains(t, shown[0], "! dsp unlock 'Homologação - App' <code>")
+	assert.True(t, res.IsError, "a client without elicitation gets the denial")
 	assert.Contains(t, res.Content[0].(*mcp.TextContent).Text, "! dsp unlock 'Homologação - App' <code>")
 
-	res, err = connect(nil).CallTool(ctx, execute)
+	asked := 0
+	res, err = connect(answering("decline", "", &asked)).CallTool(ctx, execute)
 	require.NoError(t, err)
-	assert.True(t, res.IsError, "a client without elicitation gets just the denial")
+	assert.True(t, res.IsError)
+	assert.Equal(t, 1, asked)
+
+	res, err = connect(answering("accept", "000000", &asked)).CallTool(ctx, execute)
+	require.NoError(t, err)
+	assert.True(t, res.IsError)
+	assert.Contains(t, res.Content[0].(*mcp.TextContent).Text, "refused")
+	assert.NotContains(t, res.Content[0].(*mcp.TextContent).Text, "000000", "the code never reaches the model")
+	assert.Empty(t, mysql.writes)
+
+	res, err = connect(answering("accept", "123456", &asked)).CallTool(ctx, execute)
+	require.NoError(t, err)
+	assert.False(t, res.IsError, "the right code unlocks and the write runs")
+	assert.Equal(t, []string{update}, mysql.writes)
+	assert.Equal(t, 3, asked)
+
+	_, err = connect(answering("accept", "123456", &asked)).CallTool(ctx, execute)
+	require.NoError(t, err)
+	assert.Equal(t, 3, asked, "an unlocked environment does not ask again")
 }

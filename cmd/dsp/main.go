@@ -167,7 +167,7 @@ func serve(args []string) error {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpserver.Handler(mcpserver.NewServer(gw, version), token.get))
+	mux.Handle("/mcp", mcpserver.Handler(mcpserver.NewServer(gw, sessions, version), token.get))
 	mux.Handle("/", ui.Handler())
 
 	srv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}

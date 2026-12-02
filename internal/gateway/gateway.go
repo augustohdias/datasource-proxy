@@ -122,9 +122,26 @@ func (g *Gateway) MySQLQuery(ctx context.Context, envName, sourceName, statement
 	return g.mysql.QueryReadOnly(ctx, c, statement, limits)
 }
 
-// WriteLocked is the denial a write gets without an unlocked session: it tells the user what to run.
+// LockedError is the denial a write gets without an unlocked session. It is a policy denial that also
+// names the environment, so the MCP layer can tell the user what to run.
+type LockedError struct {
+	Environment string
+	denied      *policy.Denied
+}
+
+func (e *LockedError) Error() string { return e.denied.Error() }
+func (e *LockedError) Unwrap() error { return e.denied }
+
+// UnlockCommand is what the user runs to unlock the environment for an hour.
+func (e *LockedError) UnlockCommand() string {
+	return "! dsp unlock " + shellQuote(e.Environment) + " <code>"
+}
+
+// WriteLocked builds the denial: it tells the model what the user has to run.
 func WriteLocked(env string) error {
-	return &policy.Denied{Reason: fmt.Sprintf("writes in %q need a 2FA unlock: ask the user to run `! dsp unlock %s <code>` (or open /unlock in the admin UI); never ask for the code itself", env, shellQuote(env))}
+	e := &LockedError{Environment: env}
+	e.denied = &policy.Denied{Reason: fmt.Sprintf("writes in %q need a 2FA unlock: ask the user to run `%s` (or open /unlock in the admin UI); never ask for the code itself", env, e.UnlockCommand())}
+	return e
 }
 
 // shellQuote quotes a word for a POSIX shell, so names with spaces survive the copy and paste.

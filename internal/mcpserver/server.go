@@ -5,9 +5,11 @@ package mcpserver
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -250,8 +252,9 @@ func NewServer(g *gateway.Gateway, version string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "mysql_execute", Description: "Run one INSERT, UPDATE or DELETE on a MySQL source in write mode. Needs the environment unlocked by the user's 2FA (one hour). UPDATE and DELETE need a WHERE; DDL, REPLACE and anything else are denied. A write that changes more rows than the environment's cap is rolled back."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in executeInput) (*mcp.CallToolResult, executeOutput, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in executeInput) (*mcp.CallToolResult, executeOutput, error) {
 			affected, err := g.MySQLExecute(ctx, in.Environment, in.Source, in.SQL)
+			tellLocked(ctx, req, err)
 			return nil, executeOutput{AffectedRows: affected}, err
 		})
 
@@ -295,20 +298,23 @@ func addQdrantTools(s *mcp.Server, g *gateway.Gateway) {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "qdrant_upsert", Description: "Write points into a collection of a Qdrant source in write mode; a point with an existing id is replaced. Needs the environment unlocked by the user's 2FA (one hour); at most the environment's cap of points per call."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in qdrantUpsertInput) (*mcp.CallToolResult, executeOutput, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in qdrantUpsertInput) (*mcp.CallToolResult, executeOutput, error) {
 			n, err := g.QdrantUpsert(ctx, in.Environment, in.Source, in.Collection, in.Points)
+			tellLocked(ctx, req, err)
 			return nil, executeOutput{AffectedRows: n}, err
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "qdrant_set_payload", Description: "Set payload fields on the points a filter matches, on a source in write mode. Needs the 2FA unlock. If the filter matches more points than the environment's cap, nothing is written."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in qdrantSetPayloadInput) (*mcp.CallToolResult, executeOutput, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in qdrantSetPayloadInput) (*mcp.CallToolResult, executeOutput, error) {
 			n, err := g.QdrantSetPayload(ctx, in.Environment, in.Source, in.Collection, in.Filter, in.Payload)
+			tellLocked(ctx, req, err)
 			return nil, executeOutput{AffectedRows: n}, err
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "qdrant_delete", Description: "Delete the points a filter matches, on a source in write mode. Needs the 2FA unlock. If the filter matches more points than the environment's cap, nothing is deleted."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in qdrantDeleteInput) (*mcp.CallToolResult, executeOutput, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in qdrantDeleteInput) (*mcp.CallToolResult, executeOutput, error) {
 			n, err := g.QdrantDelete(ctx, in.Environment, in.Source, in.Collection, in.Filter)
+			tellLocked(ctx, req, err)
 			return nil, executeOutput{AffectedRows: n}, err
 		})
 }
@@ -348,22 +354,47 @@ func addMongoTools(s *mcp.Server, g *gateway.Gateway) {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "mongodb_insert", Description: "Insert documents into a collection of a MongoDB source in write mode. Needs the environment unlocked by the user's 2FA (one hour); at most the environment's cap of documents per call."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in insertInput) (*mcp.CallToolResult, executeOutput, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in insertInput) (*mcp.CallToolResult, executeOutput, error) {
 			n, err := g.MongoInsert(ctx, in.Environment, in.Source, in.Collection, in.Documents)
+			tellLocked(ctx, req, err)
 			return nil, executeOutput{AffectedRows: n}, err
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "mongodb_update", Description: "Apply field update operators ($set, $unset, $inc, $push, ...) to the documents a non-empty filter matches, on a source in write mode. Needs the 2FA unlock. If the filter matches more documents than the environment's cap, nothing is written. Replacements, pipeline updates and upserts are denied."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in updateInput) (*mcp.CallToolResult, executeOutput, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in updateInput) (*mcp.CallToolResult, executeOutput, error) {
 			n, err := g.MongoUpdate(ctx, in.Environment, in.Source, in.Collection, in.Filter, in.Update)
+			tellLocked(ctx, req, err)
 			return nil, executeOutput{AffectedRows: n}, err
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "mongodb_delete", Description: "Delete the documents a non-empty filter matches, on a source in write mode. Needs the 2FA unlock. If the filter matches more documents than the environment's cap, nothing is deleted."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in deleteInput) (*mcp.CallToolResult, executeOutput, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in deleteInput) (*mcp.CallToolResult, executeOutput, error) {
 			n, err := g.MongoDelete(ctx, in.Environment, in.Source, in.Collection, in.Filter)
+			tellLocked(ctx, req, err)
 			return nil, executeOutput{AffectedRows: n}, err
 		})
+}
+
+// tellLocked shows the user, not the model, the command that unlocks the environment a write found
+// locked. It uses an MCP elicitation, which the client renders as a dialog; a client without
+// elicitation still gets the denial, which carries the same command for the model to relay.
+func tellLocked(ctx context.Context, req *mcp.CallToolRequest, err error) {
+	var locked *gateway.LockedError
+	if !errors.As(err, &locked) || req == nil || req.Session == nil {
+		return
+	}
+	if p := req.Session.InitializeParams(); p == nil || p.Capabilities == nil || p.Capabilities.Elicitation == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	_, _ = req.Session.Elicit(ctx, &mcp.ElicitParams{
+		Mode: "form",
+		Message: fmt.Sprintf("A escrita no ambiente %s está travada. Para liberar por 1 hora, rode no chat:\n\n%s\n\n"+
+			"com o código do seu autenticador (ou use a tela /unlock do datasource-proxy). Nunca passe o código para a LLM.",
+			locked.Environment, locked.UnlockCommand()),
+		RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+	})
 }
 
 // Handler serves the MCP server over streamable HTTP behind a bearer token. The SDK also rejects

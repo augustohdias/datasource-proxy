@@ -53,6 +53,8 @@ func newTestEndpoint(t *testing.T) *httptest.Server {
 	require.NoError(t, err)
 	_, err = st.SaveEnvironment(context.Background(), store.Environment{Name: "prod", Sources: []store.EnvSource{{ConnectionID: connID, Mode: store.ModeRead, Objects: []store.EnvObject{{Name: "campaigns"}}}}})
 	require.NoError(t, err)
+	_, err = st.SaveEnvironment(context.Background(), store.Environment{Name: "Homologação - App", MaxAffectedRows: 10, Sources: []store.EnvSource{{ConnectionID: connID, Mode: store.ModeWrite, Objects: []store.EnvObject{{Name: "campaigns"}}}}})
+	require.NoError(t, err)
 
 	gw, err := gateway.New(st, noMySQL{}, nil, nil, noSessions{})
 	require.NoError(t, err)
@@ -104,4 +106,36 @@ func TestServer_ListsToolsAndDeniesAWrite(t *testing.T) {
 	text := res.Content[0].(*mcp.TextContent).Text
 	assert.Contains(t, text, "denied")
 	assert.NotContains(t, text, "h:3306", "no connection detail leaks")
+}
+
+func TestServer_LockedWriteTellsTheUserWhatToRun(t *testing.T) {
+	srv := newTestEndpoint(t)
+	ctx := context.Background()
+	execute := &mcp.CallToolParams{Name: "mysql_execute", Arguments: map[string]any{
+		"environment": "Homologação - App", "source": "appdb", "sql": "UPDATE campaigns SET title = 'x' WHERE id = 1",
+	}}
+	connect := func(opts *mcp.ClientOptions) *mcp.ClientSession {
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, opts).Connect(ctx, &mcp.StreamableClientTransport{
+			Endpoint: srv.URL, HTTPClient: &http.Client{Transport: bearer{token: "right-token"}},
+		}, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { session.Close() })
+		return session
+	}
+
+	var shown []string
+	session := connect(&mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		shown = append(shown, req.Params.Message)
+		return &mcp.ElicitResult{Action: "accept"}, nil
+	}})
+	res, err := session.CallTool(ctx, execute)
+	require.NoError(t, err)
+	assert.True(t, res.IsError, "the write stays denied")
+	require.Len(t, shown, 1, "the user sees the command without the model relaying it")
+	assert.Contains(t, shown[0], "! dsp unlock 'Homologação - App' <code>")
+	assert.Contains(t, res.Content[0].(*mcp.TextContent).Text, "! dsp unlock 'Homologação - App' <code>")
+
+	res, err = connect(nil).CallTool(ctx, execute)
+	require.NoError(t, err)
+	assert.True(t, res.IsError, "a client without elicitation gets just the denial")
 }

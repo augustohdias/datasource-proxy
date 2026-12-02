@@ -40,6 +40,7 @@ A LLM nunca vê host, usuário ou senha: ela pede por **ambiente** e **fonte**, 
 - Formas de liberar:
   - `dsp unlock <ambiente> <código>` no terminal. No chat do Claude Code ou no remote control: `! dsp unlock prod 123456`.
   - A tela `/unlock` da interface.
+  - Quando a LLM tenta escrever num ambiente travado, o proxy mostra o comando direto para você, numa caixa do Claude Code (elicitation do MCP), sem depender da LLM repassar.
   - Nome de ambiente com espaço vai entre aspas: `! dsp unlock 'Homologação - App' 123456`.
 - Formas de encerrar antes: `dsp lock <ambiente>` ou o botão "Encerrar" no painel. Para ver as sessões abertas: `dsp status`.
 - Cada código vale uma vez. Cinco códigos errados seguidos bloqueiam as liberações por 5 minutos.

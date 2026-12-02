@@ -63,6 +63,7 @@ func New(s *store.Store, u *unlock.Manager, hooks Hooks) (*Server, error) {
 		"sourceMode":      sourceMode,
 		"sourceObjs":      sourceObjects,
 		"sourceProtected": sourceProtected,
+		"mongoURI":        store.MongoURI,
 	}).ParseFS(templatesFS, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -347,6 +348,14 @@ func (s *Server) saveConnection(w http.ResponseWriter, r *http.Request) {
 	var password *string
 	if pw := r.FormValue("password"); pw != "" {
 		password = &pw
+	}
+	if c.Kind == store.KindMongoDB {
+		// MongoDB takes the connection string as Compass shows it; its password, if any, is the secret.
+		var err error
+		if c, password, err = store.ParseMongoURI(c, r.FormValue("uri")); err != nil {
+			s.render(w, "connection.html", page{Title: "Conexão", Error: err.Error(), Data: store.Connection{ID: id, Name: c.Name, Kind: c.Kind}})
+			return
+		}
 	}
 	saved, err := s.store.SaveConnection(r.Context(), c, password)
 	if err != nil {

@@ -129,7 +129,7 @@ Abra http://127.0.0.1:7878. Na primeira vez você cria a senha de administrador.
 
 1. **Conexões:** cadastre host, porta, usuário, banco e senha. Use "Testar conexão" para conferir.
    - Qdrant: a senha é a API key. Prefira uma key só de leitura (`read_only_api_key`) para ambientes sem escrita.
-   - MongoDB: porta 0 usa `mongodb+srv` (Atlas); nesse caso o authSource padrão é `admin`, como no Atlas, e o TLS precisa estar ligado. O campo Opções aceita uma lista fechada de opções da URI, como `authSource=admin&replicaSet=rs0`. A senha nunca entra na URI.
+   - MongoDB: cole a connection string do Compass ou do Atlas (`mongodb://` ou `mongodb+srv://`), com o banco depois do host. A senha sai da string e vai para o cofre; ao editar, a string volta sem ela, e uma string sem senha mantém a guardada. O TLS vem de `tls=` (o `mongodb+srv` liga por padrão), o `authSource` padrão do SRV é `admin`, e só passam as opções de uma lista fechada, como `replicaSet`, `retryWrites` e `w`.
 2. **Ambientes:** dê um nome (ex.: `prod`), marque as conexões e liste as tabelas liberadas, uma por linha:
    ```
    campaigns: uma linha por campanha; brand_id liga em brands

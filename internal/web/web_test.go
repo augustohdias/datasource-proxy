@@ -278,3 +278,43 @@ func TestWeb_SkillsPageValidatesTheDirectoryAndShowsStatus(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, get(h, "/skills", session).Body.String(), "fora do escopo")
 }
+
+func TestWeb_MongoConnectionFromAConnectionString(t *testing.T) {
+	h, st, u := newTestServerWithUnlock(t)
+	origin := "http://127.0.0.1:7878"
+	rec := post(h, "/setup", url.Values{"password": {"a-long-enough-password"}, "confirm": {"a-long-enough-password"}}, nil, origin)
+	session := sessionFrom(rec)
+	enroll(t, u)
+
+	rec = post(h, "/connections", url.Values{
+		"name": {"social"}, "kind": {"mongodb"}, "tls": {"off"}, "port": {""},
+		"uri": {"mongodb+srv://ro:s%40cret@cluster.example.net/social?retryWrites=true"},
+	}, session, origin)
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+
+	c, err := st.Connection(t.Context(), 1)
+	require.NoError(t, err)
+	assert.Equal(t, "cluster.example.net", c.Host)
+	assert.Zero(t, c.Port)
+	assert.Equal(t, "ro", c.Username)
+	assert.Equal(t, "social", c.Database)
+	assert.Equal(t, store.TLSVerify, c.TLS, "the string decides TLS, not the hidden select")
+	secret, err := st.Secret(t.Context(), c)
+	require.NoError(t, err)
+	assert.Equal(t, "s@cret", secret)
+
+	page := get(h, "/connections/1", session)
+	assert.Contains(t, page.Body.String(), `value="mongodb&#43;srv://ro@cluster.example.net/social?retryWrites=true"`)
+	assert.NotContains(t, page.Body.String(), "cret")
+
+	rec = post(h, "/connections", url.Values{"id": {"1"}, "name": {"social"}, "kind": {"mongodb"}, "uri": {"mongodb+srv://ro@cluster.example.net/social"}}, session, origin)
+	require.Equal(t, http.StatusSeeOther, rec.Code)
+	c, _ = st.Connection(t.Context(), 1)
+	secret, _ = st.Secret(t.Context(), c)
+	assert.Equal(t, "s@cret", secret, "a string without a password keeps the stored one")
+
+	rec = post(h, "/connections", url.Values{"id": {"1"}, "name": {"social"}, "kind": {"mongodb"}, "uri": {"mongodb+srv://ro:other@cluster.example.net"}}, session, origin)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "needs the database")
+	assert.NotContains(t, rec.Body.String(), "other@", "a refused string is not echoed back")
+}

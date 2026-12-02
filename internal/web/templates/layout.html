@@ -15,6 +15,7 @@ input,select,textarea{width:100%;padding:8px 10px;border:2px solid var(--line);b
 input[type=checkbox]{appearance:auto;-webkit-appearance:auto;accent-color:#fff}
 input:focus,select:focus,textarea:focus,button:focus{outline:3px solid var(--fg);outline-offset:2px}
 textarea{min-height:110px;font-size:13px}
+.mongo{display:none}form:has(option[value=mongodb]:checked) .mongo{display:block}form:has(option[value=mongodb]:checked) .nomongo{display:none}
 .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
 button,.btn{display:inline-block;padding:8px 16px;border:2px solid var(--fg);background:var(--fg);color:var(--bg);font:inherit;text-transform:uppercase;letter-spacing:.04em;cursor:pointer;text-decoration:none}
 button:hover,.btn:hover{background:var(--bg);color:var(--fg)}

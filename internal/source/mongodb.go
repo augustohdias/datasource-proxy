@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,6 +71,9 @@ func mongoURI(c store.Connection) (string, url.Values, error) {
 		q.Set("tls", "false")
 	}
 	u := url.URL{Scheme: "mongodb", Host: net.JoinHostPort(c.Host, strconv.Itoa(c.Port)), Path: "/" + c.Database}
+	if strings.Contains(c.Host, ",") {
+		u.Host = c.Host // a seed list, already "host:port,host:port"
+	}
 	if c.Port == 0 {
 		u.Scheme, u.Host = "mongodb+srv", c.Host
 	}

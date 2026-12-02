@@ -7,20 +7,20 @@
 <option value="mysql" {{if eq .Kind "mysql"}}selected{{end}}>MySQL</option>
 <option value="mongodb" {{if eq .Kind "mongodb"}}selected{{end}}>MongoDB</option>
 <option value="qdrant" {{if eq .Kind "qdrant"}}selected{{end}}>Qdrant</option></select></div></div>
-<div class="row"><div><label>Host</label><input name="host" value="{{.Host}}" required></div>
-<div><label>Porta</label><input name="port" type="number" min="0" max="65535" value="{{.Port}}" required>
-<small>MongoDB: porta 0 usa mongodb+srv (Atlas), com TLS e authSource=admin.</small></div></div>
+<div class="mongo"><label>Connection string</label><input name="uri" value="{{if eq .Kind "mongodb"}}{{mongoURI .}}{{end}}" autocomplete="off" spellcheck="false" placeholder="mongodb+srv://usuario:senha@cluster.xxxx.mongodb.net/social?retryWrites=true">
+<small>Cole a mesma do Compass, com o banco depois do host. A senha sai da string e vai criptografada para o cofre; ao editar, a string aparece sem ela, e sem senha a guardada é mantida.</small>
+<small>TLS vem de tls= (o mongodb+srv liga por padrão). Opções aceitas: authSource, authMechanism, replicaSet, readPreference, directConnection, appName, retryWrites, retryReads, w, readConcernLevel, maxPoolSize, connectTimeoutMS, serverSelectionTimeoutMS, loadBalanced, compressors.</small></div>
+<div class="nomongo"><div class="row"><div><label>Host</label><input name="host" value="{{.Host}}"></div>
+<div><label>Porta</label><input name="port" type="number" min="0" max="65535" value="{{.Port}}"></div></div>
 <div class="row"><div><label>Usuário</label><input name="username" value="{{.Username}}" autocomplete="off"></div>
 <div><label>Banco</label><input name="database" value="{{.Database}}"></div></div>
 <label>Senha</label><input type="password" name="password" autocomplete="new-password" placeholder="{{if .HasSecret}}guardada — deixe vazio para manter{{else}}nenhuma guardada{{end}}">
 <small>Qdrant: a senha é a API key (prefira uma key só de leitura); usuário e banco ficam vazios.</small>
 <small>A senha é criptografada com a chave do keyring do sistema e nunca volta para esta tela nem para a LLM.</small>
-<label>Opções (só MongoDB)</label><input name="options" value="{{.Options}}" placeholder="authSource=admin&amp;replicaSet=rs0">
-<small>Aceitas: authSource, authMechanism, replicaSet, readPreference, directConnection, appName, retryWrites, retryReads, w, readConcernLevel, maxPoolSize, connectTimeoutMS, serverSelectionTimeoutMS, loadBalanced, compressors. O TLS é escolhido abaixo.</small>
 <label>TLS</label><select name="tls">
 <option value="verify" {{if eq .TLS "verify"}}selected{{end}}>Verificar certificado</option>
 <option value="skip-verify" {{if eq .TLS "skip-verify"}}selected{{end}}>Criptografar sem verificar o certificado</option>
-<option value="off" {{if eq .TLS "off"}}selected{{end}}>Sem TLS</option></select>
+<option value="off" {{if eq .TLS "off"}}selected{{end}}>Sem TLS</option></select></div>
 <div class="actions"><button>Salvar</button></div></form>
 {{if .ID}}<div class="actions">
 <form class="inline" method="post" action="/connections/{{.ID}}/test"><button class="secondary">Testar conexão</button></form>

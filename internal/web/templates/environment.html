@@ -7,13 +7,14 @@
 <label>Máximo de linhas alteradas por escrita</label><input name="max_affected_rows" type="number" min="1" value="{{if $env.MaxAffectedRows}}{{$env.MaxAffectedRows}}{{else}}100{{end}}">
 <small>Uma escrita que altere mais linhas que isso é desfeita e negada.</small>
 <h2 style="margin-top:20px">Fontes</h2>
-<p class="muted">Marque as conexões deste ambiente. Em cada uma, liste uma tabela ou coleção por linha, no formato <code>nome: como usar</code>. Use <code>*</code> para liberar todas. Sem nenhuma linha, nada é liberado.</p>
+<p class="muted">Marque as conexões deste ambiente.</p>
 {{range .Connections}}<fieldset><legend><label style="display:inline;margin:0"><input type="checkbox" name="source" value="{{.ID}}" style="width:auto" {{if hasSource $env .ID}}checked{{end}}> {{.Name}} <small>({{.Kind}}{{if .Database}} · {{.Database}}{{end}})</small></label></legend>
 <label>Modo</label><select name="mode_{{.ID}}">
 <option value="read" {{if eq (sourceMode $env .ID) "read"}}selected{{end}}>Somente leitura</option>
 <option value="write" {{if eq (sourceMode $env .ID) "write"}}selected{{end}}>Leitura e escrita (exige liberação com 2FA)</option></select>
-<label>Tabelas ou coleções liberadas</label>
-<textarea name="objects_{{.ID}}" placeholder="campaigns: uma linha por campanha; brand_id liga em brands&#10;creator_groups: grupos de criadores de cada campanha">{{sourceObjs $env .ID}}</textarea>
+{{$obj := "coleção"}}{{if eq .Kind "mysql"}}{{$obj = "tabela"}}{{end}}<label>{{if eq .Kind "mysql"}}Tabelas visíveis{{else}}Coleções visíveis{{end}}</label>
+<textarea name="objects_{{.ID}}" placeholder="&lt;nome da {{$obj}}&gt;: &lt;descrição opcional&gt;">{{sourceObjs $env .ID}}</textarea>
+<small>Uma por linha. <code>*</code> libera todas; vazio não libera nenhuma.</small>
 <label>Campos protegidos <small>(um por linha: tabela.coluna, coleção.campo.subcampo ou *.campo)</small></label>
 <textarea name="protected_{{.ID}}" placeholder="creators.email&#10;*.cpf">{{sourceProtected $env .ID}}</textarea>
 <small>A LLM nunca lê nem filtra por esses campos. MySQL: qualquer uso da coluna e <code>SELECT *</code> na tabela são negados. MongoDB e Qdrant: o campo some dos resultados, e filtros de contagem e escrita sobre ele são negados.</small>

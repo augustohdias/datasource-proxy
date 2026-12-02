@@ -148,6 +148,17 @@ func serve(args []string) error {
 			}
 			return errors.New("tipo de conexão desconhecido")
 		},
+		ListObjects: func(ctx context.Context, c store.Connection) ([]string, error) {
+			switch c.Kind {
+			case store.KindMySQL:
+				return mysqlPool.ListTables(ctx, c)
+			case store.KindMongoDB:
+				return mongoPool.ListCollections(ctx, c)
+			case store.KindQdrant:
+				return qdrantPool.ListCollections(ctx, c)
+			}
+			return nil, errors.New("tipo de conexão desconhecido")
+		},
 		MCPToken: token.get,
 		MCPURL:   mcpURL,
 	})

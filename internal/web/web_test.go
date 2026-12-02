@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,10 @@ func newTestServerWithUnlock(t *testing.T) (http.Handler, *store.Store, *unlock.
 	require.NoError(t, err)
 	t.Cleanup(func() { st.Close() })
 	u := unlock.New(st)
-	s, err := New(st, u, Hooks{MCPToken: func() string { return "tok" }, MCPURL: "http://127.0.0.1:7878/mcp"})
+	s, err := New(st, u, Hooks{MCPToken: func() string { return "tok" }, MCPURL: "http://127.0.0.1:7878/mcp",
+		ListObjects: func(context.Context, store.Connection) ([]string, error) {
+			return []string{"creator_groups", "campaigns", "brands"}, nil
+		}})
 	require.NoError(t, err)
 	return s.Handler(), st, u
 }
@@ -189,7 +193,7 @@ func TestWeb_SavesAnEnvironmentWithScope(t *testing.T) {
 		"source":            {"1"},
 		"mode_1":            {"write"},
 		"max_affected_rows": {"7"},
-		"objects_1":         {"campaigns: uma linha por campanha\n\ncreator_groups\ncampaigns: duplicada"},
+		"objects_1":         {"campaigns", " creator_groups ", "Campaigns", ""},
 	}, session, origin)
 	require.Equal(t, http.StatusSeeOther, rec.Code)
 
@@ -199,10 +203,24 @@ func TestWeb_SavesAnEnvironmentWithScope(t *testing.T) {
 	assert.Equal(t, connID, env.Sources[0].ConnectionID)
 	assert.Equal(t, store.ModeWrite, env.Sources[0].Mode)
 	assert.Equal(t, 7, env.MaxAffectedRows)
-	assert.Equal(t, []store.EnvObject{
-		{Name: "campaigns", Description: "uma linha por campanha"},
-		{Name: "creator_groups"},
-	}, env.Sources[0].Objects)
+	assert.Equal(t, []store.EnvObject{{Name: "campaigns"}, {Name: "creator_groups"}}, env.Sources[0].Objects)
+
+	page := get(h, "/environments/"+strconv.FormatInt(env.ID, 10), session).Body.String()
+	assert.Contains(t, page, `<option value="brands"><option value="campaigns"><option value="creator_groups">`, "the picker offers what the datasource has")
+	assert.Contains(t, page, `<input type="hidden" name="objects_1" value="creator_groups">`)
+	assert.NotContains(t, page, `name="all_1" checked`)
+
+	rec = post(h, "/environments", url.Values{
+		"id": {strconv.FormatInt(env.ID, 10)}, "name": {"prod"}, "source": {"1"}, "mode_1": {"read"},
+		"max_affected_rows": {"7"}, "all_1": {"on"}, "objects_1": {"campaigns"},
+	}, session, origin)
+	require.Equal(t, http.StatusSeeOther, rec.Code)
+	env, _ = st.EnvironmentByName(t.Context(), "prod")
+	assert.Equal(t, []store.EnvObject{{Name: "*"}}, env.Sources[0].Objects, "the tick allows every object")
+	page = get(h, "/environments/"+strconv.FormatInt(env.ID, 10), session).Body.String()
+	assert.Contains(t, page, `name="all_1" checked`)
+
+	assert.Equal(t, http.StatusOK, get(h, "/static/env.js", nil).Code)
 }
 
 func apiPost(h http.Handler, path, body string, headers map[string]string) *httptest.ResponseRecorder {

@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,9 @@ import (
 //go:embed templates/*.html
 var templatesFS embed.FS
 
+//go:embed static
+var staticFS embed.FS
+
 const (
 	sessionCookie   = "dsp_session"
 	sessionLifetime = 12 * time.Hour
@@ -39,8 +43,10 @@ const (
 type Hooks struct {
 	ConnectionChanged func(id int64)
 	TestConnection    func(ctx context.Context, c store.Connection) error
-	MCPToken          func() string
-	MCPURL            string
+	// ListObjects lists the tables or collections of a connection, for the environment form.
+	ListObjects func(ctx context.Context, c store.Connection) ([]string, error)
+	MCPToken    func() string
+	MCPURL      string
 }
 
 // cliHeader marks a request from the dsp command line. A browser cannot send it cross-origin without a
@@ -58,10 +64,10 @@ type Server struct {
 
 func New(s *store.Store, u *unlock.Manager, hooks Hooks) (*Server, error) {
 	tmpl, err := template.New("").Funcs(template.FuncMap{
-		"objectsText":     objectsText,
 		"hasSource":       hasSource,
 		"sourceMode":      sourceMode,
-		"sourceObjs":      sourceObjects,
+		"allObjects":      allObjects,
+		"pickedObjects":   pickedObjects,
 		"sourceProtected": sourceProtected,
 		"mongoURI":        store.MongoURI,
 	}).ParseFS(templatesFS, "templates/*.html")
@@ -73,6 +79,7 @@ func New(s *store.Store, u *unlock.Manager, hooks Hooks) (*Server, error) {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("GET /static/", http.FileServerFS(staticFS))
 	mux.HandleFunc("GET /setup", s.setupForm)
 	mux.HandleFunc("POST /setup", s.setup)
 	mux.HandleFunc("GET /login", s.loginForm)
@@ -416,7 +423,44 @@ func (s *Server) testConnection(w http.ResponseWriter, r *http.Request) {
 
 type environmentData struct {
 	Environment store.Environment
-	Connections []store.Connection
+	Connections []connectionObjects
+}
+
+// connectionObjects is a connection with the tables or collections it has, for the picker.
+type connectionObjects struct {
+	store.Connection
+	Available []string
+	ListError string
+}
+
+// environmentConnections lists every connection with its objects, read in parallel so one slow
+// datasource does not add up with the others.
+func (s *Server) environmentConnections(ctx context.Context) ([]connectionObjects, error) {
+	conns, err := s.store.Connections(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]connectionObjects, len(conns))
+	var wg sync.WaitGroup
+	for i, c := range conns {
+		out[i].Connection = c
+		if s.hooks.ListObjects == nil {
+			continue
+		}
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			names, err := s.hooks.ListObjects(ctx, c)
+			if err != nil {
+				out[i].ListError = err.Error()
+				return
+			}
+			sort.Strings(names)
+			out[i].Available = names
+		})
+	}
+	wg.Wait()
+	return out, nil
 }
 
 func (s *Server) environmentForm(w http.ResponseWriter, r *http.Request) {
@@ -428,7 +472,7 @@ func (s *Server) environmentForm(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	conns, err := s.store.Connections(r.Context())
+	conns, err := s.environmentConnections(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -453,13 +497,13 @@ func (s *Server) saveEnvironment(w http.ResponseWriter, r *http.Request) {
 		env.Sources = append(env.Sources, store.EnvSource{
 			ConnectionID: connID,
 			Mode:         store.Mode(r.FormValue("mode_" + key)),
-			Objects:      parseObjects(r.FormValue("objects_" + key)),
+			Objects:      pickedForm(r.FormValue("all_"+key) != "", r.Form["objects_"+key]),
 			Protected:    parseLines(r.FormValue("protected_" + key)),
 		})
 	}
 	saved, err := s.store.SaveEnvironment(r.Context(), env)
 	if err != nil {
-		conns, _ := s.store.Connections(r.Context())
+		conns, _ := s.environmentConnections(r.Context())
 		s.render(w, "environment.html", page{Title: "Ambiente", Error: err.Error(), Data: environmentData{Environment: env, Connections: conns}})
 		return
 	}
@@ -474,22 +518,20 @@ func (s *Server) deleteEnvironment(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/?ok=Ambiente+removido", http.StatusSeeOther)
 }
 
-// parseObjects reads one object per line as "name: how to use it". Blank lines are skipped.
-func parseObjects(text string) []store.EnvObject {
+// pickedForm reads the objects of a source: "*" when every one is allowed, else the picked names.
+func pickedForm(all bool, names []string) []store.EnvObject {
+	if all {
+		return []store.EnvObject{{Name: "*"}}
+	}
 	var out []store.EnvObject
 	seen := map[string]bool{}
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		name, desc, _ := strings.Cut(line, ":")
+	for _, name := range names {
 		name = strings.TrimSpace(name)
-		if name == "" || seen[strings.ToLower(name)] {
+		if name == "" || name == "*" || seen[strings.ToLower(name)] {
 			continue
 		}
 		seen[strings.ToLower(name)] = true
-		out = append(out, store.EnvObject{Name: name, Description: strings.TrimSpace(desc)})
+		out = append(out, store.EnvObject{Name: name})
 	}
 	return out
 }
@@ -514,18 +556,6 @@ func sourceProtected(e store.Environment, connID int64) string {
 	return strings.Join(s.Protected, "\n")
 }
 
-func objectsText(objs []store.EnvObject) string {
-	lines := make([]string, 0, len(objs))
-	for _, o := range objs {
-		if o.Description == "" {
-			lines = append(lines, o.Name)
-		} else {
-			lines = append(lines, o.Name+": "+o.Description)
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
 func findSource(e store.Environment, connID int64) (store.EnvSource, bool) {
 	for _, s := range e.Sources {
 		if s.ConnectionID == connID {
@@ -544,9 +574,27 @@ func sourceMode(e store.Environment, connID int64) string {
 	return string(store.ModeRead)
 }
 
-func sourceObjects(e store.Environment, connID int64) string {
+// allObjects reports whether the source allows every table or collection.
+func allObjects(e store.Environment, connID int64) bool {
 	s, _ := findSource(e, connID)
-	return objectsText(s.Objects)
+	for _, o := range s.Objects {
+		if o.Name == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+// pickedObjects lists the objects picked one by one.
+func pickedObjects(e store.Environment, connID int64) []string {
+	s, _ := findSource(e, connID)
+	var out []string
+	for _, o := range s.Objects {
+		if o.Name != "*" {
+			out = append(out, o.Name)
+		}
+	}
+	return out
 }
 
 // --- audit ---

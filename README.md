@@ -79,7 +79,7 @@ creators.contact.phone
 
 ## Skills em markdown
 
-Além da descrição curta de cada tabela, você pode escrever um guia completo em markdown. Configure a pasta na tela **Skills**. Ela precisa ter três subpastas:
+Você pode escrever um guia completo em markdown. Configure a pasta na tela **Skills**. Ela precisa ter três subpastas:
 
 ```
 skills/
@@ -130,12 +130,7 @@ Abra http://127.0.0.1:7878. Na primeira vez você cria a senha de administrador.
 1. **Conexões:** cadastre host, porta, usuário, banco e senha. Use "Testar conexão" para conferir.
    - Qdrant: a tela pede só host, porta (6333 por padrão), API key e TLS. Prefira uma key só de leitura (`read_only_api_key`) para ambientes sem escrita.
    - MongoDB: cole a connection string do Compass ou do Atlas (`mongodb://` ou `mongodb+srv://`), com o banco depois do host. A senha sai da string e vai para o cofre; ao editar, a string volta sem ela, e uma string sem senha mantém a guardada. O TLS vem de `tls=` (o `mongodb+srv` liga por padrão), o `authSource` padrão do SRV é `admin`, e só passam as opções de uma lista fechada, como `replicaSet`, `retryWrites` e `w`.
-2. **Ambientes:** dê um nome (ex.: `prod`), marque as conexões e liste as tabelas liberadas, uma por linha:
-   ```
-   campaigns: uma linha por campanha; brand_id liga em brands
-   creator_groups: grupos de criadores; campaign_id liga em campaigns
-   ```
-   A descrição chega à LLM e funciona como instrução de uso da tabela. `*` libera todas as tabelas do banco da conexão.
+2. **Ambientes:** dê um nome (ex.: `prod`) e marque as conexões. Em cada uma, marque "Todas as tabelas" (ou coleções) ou busque e adicione uma a uma as que a LLM pode ver; a busca lista o que existe no datasource. Sem nenhuma, nada é liberado. Instruções de uso de cada tabela ficam nas skills.
 3. **Auditoria:** veja tudo o que a LLM pediu e o que o proxy fez.
 
 Prefira cadastrar um usuário de banco só de leitura. O proxy já barra escritas, e o usuário de leitura é uma segunda barreira.

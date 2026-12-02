@@ -16,6 +16,8 @@ input[type=checkbox]{appearance:auto;-webkit-appearance:auto;accent-color:#fff}
 input:focus,select:focus,textarea:focus,button:focus{outline:3px solid var(--fg);outline-offset:2px}
 textarea{min-height:110px;font-size:13px}
 [class*=kind-]{display:none}form:has(option[value=mysql]:checked) .kind-mysql,form:has(option[value=mongodb]:checked) .kind-mongodb,form:has(option[value=qdrant]:checked) .kind-qdrant{display:block}
+label.check{display:flex;gap:8px;align-items:center}label.check input{width:auto}fieldset:has(input.all:checked) .picker{display:none}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.chip{display:inline-flex;align-items:center;gap:6px;border:2px solid var(--fg);padding:2px 2px 2px 8px}.chip button{padding:0 6px;border:0;line-height:1.4}
 .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
 button,.btn{display:inline-block;padding:8px 16px;border:2px solid var(--fg);background:var(--fg);color:var(--bg);font:inherit;text-transform:uppercase;letter-spacing:.04em;cursor:pointer;text-decoration:none}
 button:hover,.btn:hover{background:var(--bg);color:var(--fg)}

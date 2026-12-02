@@ -12,9 +12,14 @@
 <label>Modo</label><select name="mode_{{.ID}}">
 <option value="read" {{if eq (sourceMode $env .ID) "read"}}selected{{end}}>Somente leitura</option>
 <option value="write" {{if eq (sourceMode $env .ID) "write"}}selected{{end}}>Leitura e escrita (exige liberação com 2FA)</option></select>
-{{$obj := "coleção"}}{{if eq .Kind "mysql"}}{{$obj = "tabela"}}{{end}}<label>{{if eq .Kind "mysql"}}Tabelas visíveis{{else}}Coleções visíveis{{end}}</label>
-<textarea name="objects_{{.ID}}" placeholder="&lt;nome da {{$obj}}&gt;: &lt;descrição opcional&gt;">{{sourceObjs $env .ID}}</textarea>
-<small>Uma por linha. <code>*</code> libera todas; vazio não libera nenhuma.</small>
+{{$plural := "coleções"}}{{$obj := "coleção"}}{{if eq .Kind "mysql"}}{{$plural = "tabelas"}}{{$obj = "tabela"}}{{end}}{{$id := .ID}}
+<label class="check"><input type="checkbox" class="all" name="all_{{.ID}}" {{if allObjects $env .ID}}checked{{end}}> Todas as {{$plural}}</label>
+<div class="picker"><label>{{if eq .Kind "mysql"}}Tabelas visíveis{{else}}Coleções visíveis{{end}}</label>
+<input type="search" class="pick" data-source="{{.ID}}" list="objs_{{.ID}}" autocomplete="off" placeholder="Buscar {{$obj}}…">
+<datalist id="objs_{{.ID}}">{{range .Available}}<option value="{{.}}">{{end}}</datalist>
+{{if .ListError}}<small>Não deu para listar as {{$plural}} ({{.ListError}}). Digite o nome e tecle Enter.</small>{{end}}
+<div class="chips" id="chips_{{.ID}}">{{range pickedObjects $env .ID}}<span class="chip"><input type="hidden" name="objects_{{$id}}" value="{{.}}">{{.}}<button type="button" class="remove" title="Remover">×</button></span>{{end}}</div>
+<small>Sem nenhuma na lista, nada é liberado.</small></div>
 <label>Campos protegidos <small>(um por linha: tabela.coluna, coleção.campo.subcampo ou *.campo)</small></label>
 <textarea name="protected_{{.ID}}" placeholder="creators.email&#10;*.cpf">{{sourceProtected $env .ID}}</textarea>
 <small>A LLM nunca lê nem filtra por esses campos. MySQL: qualquer uso da coluna e <code>SELECT *</code> na tabela são negados. MongoDB e Qdrant: o campo some dos resultados, e filtros de contagem e escrita sobre ele são negados.</small>
@@ -22,4 +27,5 @@
 <div class="actions"><button>Salvar</button></div></form>
 {{if $env.ID}}<div class="actions"><form class="inline" method="post" action="/environments/{{$env.ID}}/delete"><button class="danger">Remover ambiente</button></form></div>{{end}}
 </div>{{end}}
+<script src="/static/env.js" defer></script>
 {{template "foot"}}{{end}}

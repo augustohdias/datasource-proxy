@@ -101,6 +101,30 @@ func (p *MySQLPool) Ping(ctx context.Context, c store.Connection) error {
 	return db.PingContext(ctx)
 }
 
+// ListTables lists the tables and views of the connection's database.
+func (p *MySQLPool) ListTables(ctx context.Context, c store.Connection) ([]string, error) {
+	db, err := p.db(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	rows, err := db.QueryContext(ctx, "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY table_name")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
 // QueryReadOnly runs the statement inside a READ ONLY transaction, so the server itself refuses any
 // write the policy might have missed. The transaction is always rolled back.
 func (p *MySQLPool) QueryReadOnly(ctx context.Context, c store.Connection, statement string, limits Limits) (*Result, error) {
